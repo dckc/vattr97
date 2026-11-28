@@ -80,6 +80,9 @@ export const makeToyboxes = ({
         app: (path, init) => fetch(`http://127.0.0.1:${appPort}${path}`, init),
         admin: (kernel = 'main') =>
           connectKernel(new WebSocket(`ws+unix:${sock}:/kernel/${kernel}`)),
+        /** A WebSocket to the admin socket's session with `kernel`, for a client of its own. @param {string} [kernel] */
+        adminSocket: (kernel = 'main') =>
+          new WebSocket(`ws+unix:${sock}:/kernel/${kernel}`),
         stop: () => server.stop(),
       });
     },
