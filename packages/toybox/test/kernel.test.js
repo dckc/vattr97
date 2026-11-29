@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import { E } from '@endo/far';
 import workerdPackage from 'workerd';
 import WebSocket from 'ws';
+import { newWebSocketRpcSession } from 'capnweb';
 import { lendMower, makeNeighbors } from '../examples/neighbor/boot/lend.js';
 import { makeTree } from '../src/dir-tree.js';
 import { makeToyboxes } from '../src/toyboxes.js';
@@ -120,6 +121,42 @@ test('vats in one kernel', async t => {
       await E(admin).restart();
       assert.equal(await E(counter).incr(), 3);
       assert.equal(await E(ten).incr(), 11);
+    },
+  );
+
+  await t.test(
+    "a plain Cap'n Web client calls vat objects as stubs, and passes them back as themselves",
+    async () => {
+      const ws = box.adminSocket('k1');
+      await new Promise(
+        (resolve, reject) => (
+          ws.once('open', resolve),
+          ws.once('error', reject)
+        ),
+      );
+      try {
+        const session =
+          /** @type {any} a plain client, with no types for the kernel's session */ (
+            newWebSocketRpcSession(
+              /** @type {any} ws implements the WHATWG WebSocket */ (ws),
+            )
+          );
+        const noParams = { body: '#{}', slots: [] };
+        const counterRoot = session.stub(
+          (await session.createVat(await kvat('counter.js'), noParams)).root,
+        );
+        const holder = session.stub(
+          (await session.createVat(await kvat('holder.js'), noParams)).root,
+        );
+        const counter = await counterRoot.getCounter();
+        assert.equal(await counter.incr(), 1);
+        await holder.keep('c', counter);
+        assert.equal(await holder.bump('c'), 2);
+        assert.equal(await holder.isKept('c', counter), true);
+        assert.equal(await (await holder.get('c')).read(), 2);
+      } finally {
+        ws.close();
+      }
     },
   );
 

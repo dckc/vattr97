@@ -5,6 +5,7 @@ import { Fail, q } from '@endo/errors';
 import { makeMarshal } from '@endo/marshal';
 import { Far } from '@endo/pass-style';
 import VAT_RUNTIME from 'vat-runtime.txt';
+import { makeCapnwebStubs } from './capnweb-stubs.js';
 import { makeBootBundles } from './kernel/boot.js';
 import { TABLES as BUNDLE_TABLES, makeBundles } from './kernel/bundles.js';
 import {
@@ -607,6 +608,10 @@ export const makeKernelClass = ({ makeDevices }) =>
       const clist = makeSessionClist();
       /** @param {Promise<Kref> | Kref} kref */
       const toSession = async kref => clist.toVat(await kref);
+      /** @type {(vref: Vref, method: string, capdata: CapData) => Promise<CapData>} */
+      const send = (vref, method, capdata) =>
+        this.#send(clist, vref, method, capdata);
+      const stubs = makeCapnwebStubs(send);
       return newWorkersRpcResponse(
         request,
         new KernelSession({
@@ -621,8 +626,11 @@ export const makeKernelClass = ({ makeDevices }) =>
               adminNode: clist.toVat(this.#vatAdmins.adminNode(vat)),
             };
           },
-          send: (vref, method, capdata) =>
-            this.#send(clist, vref, method, capdata),
+          send,
+          stub: vref => {
+            clist.toKernel(vref);
+            return stubs.stubFor(vref);
+          },
           vats: () =>
             this.ctx.storage.sql
               .exec(
@@ -653,6 +661,7 @@ export const makeKernelClass = ({ makeDevices }) =>
  * @typedef {object} SessionPowers
  * @property {(src: string, params: CapData) => Promise<{ root: Vref, adminNode: Vref }>} createVat
  * @property {(vref: Vref, method: string, capdata: CapData) => Promise<CapData>} send
+ * @property {(vref: Vref) => RpcTarget} stub
  * @property {() => { root: Vref, adminNode: Vref }[]} vats
  * @property {(labels: Record<string, string>) => Promise<Vref>} makeIngress
  * @property {(name: string) => Promise<Vref>} makeDevice
@@ -687,6 +696,18 @@ export class KernelSession extends RpcTarget {
   /** @param {Vref} vref @param {string} method @param {CapData} capdata */
   send(vref, method, capdata) {
     return this.#powers.send(vref, method, capdata);
+  }
+
+  /**
+   * `vref`'s object as a Cap'n Web stub, for a client with no liveslots
+   * of its own: its arguments and answers are Cap'n Web values, mapped to
+   * and from passables as capnweb-passable.js says. It lasts as long as
+   * this session.
+   *
+   * @param {Vref} vref
+   */
+  stub(vref) {
+    return this.#powers.stub(vref);
   }
 
   /**
