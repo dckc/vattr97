@@ -76,7 +76,7 @@ const incarnate = kv => {
   return { ls, store, maker };
 };
 
-test('pathjoin, query, withHeaders, and withHeaderMap narrow a WebApp; get and post send', async () => {
+test('pathjoin, query, withHeaders, and withHeaderMap narrow a WebApp; get, post, and put send', async () => {
   const { store: newStore, maker } = incarnate(makeKv());
   const base = maker.makeWebApp('http://site.example/api/');
   assert.equal(await E(base).get(), 'GET /api/ cookie=none');
@@ -95,6 +95,10 @@ test('pathjoin, query, withHeaders, and withHeaderMap narrow a WebApp; get and p
   assert.equal(
     await E(app.pathjoin('p')).post('hi'),
     'POST /api/p cookie=session=1 body=hi',
+  );
+  assert.equal(
+    await E(app.pathjoin('p')).put('hi'),
+    'PUT /api/p cookie=session=1 body=hi',
   );
   assert.equal(
     await E(base.withHeaders({ cookie: 'a=b' })).get(),
