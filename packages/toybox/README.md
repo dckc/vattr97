@@ -98,6 +98,10 @@ That starts a wallet as a systemd user service, `toybox-wallet`, keeping its sta
 
 Your own host also starts with a WebApp maker and a store maker, so you can hold a site as you: a WebApp with your session in a store only you can set. To give someone else part of it, make them your guest, with a link of its own. A guest starts knowing only you, and proposes the code it needs: a vat's modules, and what each of its params is for. You read it, choose what of yours fills each param, and it runs in a vat of its own; what it answers is yours, to send them or not. Hosts and guests follow those of endo's daemon, as in [endo-but-for-bots](https://github.com/endojs/endo-but-for-bots): `send`, `listMessages`, `adopt`, `define`, `endow`. In [the test](test/wallet.test.js), a helper, your guest, proposes a reader of your bank transactions, and gets nothing else of the bank, nor your session.
 
+## Chat, narrowed to a guild, channel, thread, or DM
+
+A bot's token reaches everything the bot can, so [examples/discord.js](examples/discord.js) and [examples/matrix.js](examples/matrix.js) take it once, as a WebApp's header, and hand out less: a Discord bot gives out a guild, which gives out its own channels, which give out their own threads; a Matrix account gives out a space, which gives out its own rooms, which give out their own threads. Either gives out a DM. Each channel, room, or thread can `read` and `send`, and its `readOnly()` facet can only read. What a Discord facet sends mentions no one, and a Matrix facet sends `m.notice`, which bots don't answer.
+
 ## Packaged with nix, or deployed to Cloudflare
 
 The workspace's [flake](../../flake.nix) builds a `toybox-serve` and a NixOS module, `services.toybox`, with units for hosts that aren't NixOS. Or toybox runs as a Cloudflare Worker, with a boot directory built in: see [on Cloudflare](CONTRIBUTING.md#on-cloudflare).
