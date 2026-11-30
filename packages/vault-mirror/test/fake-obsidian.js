@@ -16,6 +16,7 @@ export class Plugin {
   addSettingTab() {}
   addCommand() {}
   registerEvent() {}
+  registerDomEvent() {}
 }
 export class PluginSettingTab {}
 export class Setting {}
@@ -35,9 +36,15 @@ export const answerWith = s => {
 };
 /** @type {any[]} */
 export const requests = [];
+let down = false;
+/** As if the phone were offline, or tailscale off. @param {boolean} d */
+export const setDown = d => {
+  down = d;
+};
 /** @param {{ body: string }} req */
 export const requestUrl = async ({ body }) => {
   const req = JSON.parse(body);
+  if (down) throw Error('net::ERR_CONNECTION_REFUSED');
   requests.push(req);
   const json = await server?.handle(req);
   return { status: 200, json, text: JSON.stringify(json) };

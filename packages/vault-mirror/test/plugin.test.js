@@ -102,3 +102,43 @@ test('the plugin mirrors a vault: whole at first, then edit by edit', async () =
     'vault-mirror: in sync; sent 2 file(s)',
   ]);
 });
+
+test('while the mirror is unreachable, the plugin keeps changes and sends them when it is back', async () => {
+  const root = join(dir, 'vault2');
+  await fs.mkdir(root);
+  fake.answerWith(makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex));
+  const vault = fake.makeApp({ 'a.md': 'one\n', 'b.md': 'bee\n' });
+  const plugin = new VaultMirror(vault.app);
+  plugin.retryMs = plugin.delay = 100;
+  await plugin.onload();
+  /** @param {string} p */
+  const there = p => fs.readFile(join(root, p), 'utf8').catch(() => undefined);
+  await until(async () => (await there('b.md')) === 'bee\n');
+
+  fake.setDown(true);
+  vault.modify('a.md', 'one\ntwo\n');
+  vault.rename('b.md', 'c.md');
+  vault.modify('d.md', 'new\n');
+  await until(() => plugin.down);
+  assert.match(fake.notices.at(-1), /unreachable; will retry/);
+  // a few retries fail quietly, backing off
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal(fake.notices.filter(n => /unreachable/.test(n)).length, 1);
+
+  fake.setDown(false);
+  await until(async () => (await there('d.md')) === 'new\n');
+  await until(async () => (await there('a.md')) === 'one\ntwo\n');
+  assert.equal(await there('b.md'), undefined);
+  assert.equal(await there('c.md'), 'bee\n');
+  await until(() => !plugin.down);
+
+  // and patches flow again
+  fake.requests.length = 0;
+  vault.modify('a.md', 'one\ntwo\nthree\n');
+  await until(async () => (await there('a.md')) === 'one\ntwo\nthree\n');
+  assert.deepEqual(
+    fake.requests.map(r => r.op),
+    ['edit'],
+  );
+  plugin.onunload();
+});
