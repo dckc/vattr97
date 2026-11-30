@@ -24,8 +24,8 @@ yarn build
 Copy `dist/vault-mirror/` into the vault's `.obsidian/plugins/`, enable **Vault mirror**, and paste the mirror's URL into its settings. Or, from Termux on the phone, let the mirror's [Makefile](termux.mk) do it, fetching the key over ssh:
 
 ```sh
-curl -fsSo Makefile https://MIRROR-HOST:8857/Makefile
-make obsm.key install VAULT=~/storage/shared/Documents/MyVault
+curl -fsSo Makefile https://$host:8857/Makefile
+make obsm.key install name=$name
 ```
 
 On start, it sends each file whose hash the mirror lacks; after that, each change, 1.5 seconds after it stops. While the mirror is unreachable (the phone is offline, or tailscale is off), it keeps deletes and renames, and retries with backoff, and soon after the app comes back to the foreground. It never deletes from the mirror what the vault lacks, except as the vault deletes or renames.
