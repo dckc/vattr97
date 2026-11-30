@@ -1,0 +1,9 @@
+{
+  "id": "vault-mirror",
+  "name": "Vault mirror",
+  "version": "0.0.1",
+  "minAppVersion": "1.4.0",
+  "description": "Mirror this vault to a file tree on another machine, edit by edit, as hashline patches.",
+  "author": "dckc",
+  "isDesktopOnly": false
+}

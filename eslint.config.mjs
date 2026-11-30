@@ -22,7 +22,12 @@ const edge = [
 
 export default [
   {
-    ignores: ['**/node_modules/', '**/coverage/', '**/dist/'],
+    ignores: [
+      '**/node_modules/',
+      '**/coverage/',
+      '**/dist/',
+      'packages/vault-mirror/vendor/',
+    ],
   },
   {
     languageOptions: {
