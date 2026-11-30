@@ -1,8 +1,8 @@
 /**
  * A WebApp maker: a WebApp is an attenuated handle to one URL. Chain to
  * narrow (`pathjoin`, `query`, `withHeaders`, `withHeaderMap`,
- * `withFormMap`), then fire (`get`, `post`, `postForm`) through the
- * `egress` this vat was made with.
+ * `withFormMap`), then fire (`get`, `post`, `put`, `postForm`) through
+ * the `egress` this vat was made with.
  *
  * Unions are flower-style: a shared key with a different value throws, so a
  * later grant cannot quietly contradict an earlier one. Error messages name
@@ -73,6 +73,7 @@ export const buildRootObject = ({ E, Far, M, zone }, { egress }) => {
     withFormMap: M.call(M.remotable()).returns(M.remotable('WebApp')),
     get: M.callWhen().returns(Body),
     post: M.callWhen(Body).returns(Body),
+    put: M.callWhen(Body).returns(Body),
     postForm: M.callWhen(M.recordOf(M.string(), Body)).returns(Body),
   });
 
@@ -151,6 +152,10 @@ export const buildRootObject = ({ E, Far, M, zone }, { egress }) => {
       /** @param {string} body */
       async post(body) {
         return send(this.state.url, 'POST', await headersNow(this.state), body);
+      },
+      /** @param {string} body */
+      async put(body) {
+        return send(this.state.url, 'PUT', await headersNow(this.state), body);
       },
       /**
        * POST `fields`, and each form map's entries as of now, as
