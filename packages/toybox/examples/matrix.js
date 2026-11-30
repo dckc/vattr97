@@ -14,8 +14,10 @@
  * Each send takes a transaction id from a durable counter, so this vat
  * should be the only client of its access token.
  *
- * Reading is by `/messages` and `/relations`, `read({ since })` for
- * what's new: there's no `/sync` loop here.
+ * `read({ since })` answers what's new since a message's event id.
+ * `followMessages({ since })` answers an async iterator of messages, one
+ * at a time, as endo's `followMessages` does; here it polls `read` on the
+ * timer, but a `/sync` feed could answer the same iterator.
  *
  * @see https://spec.matrix.org/v1.16/client-server-api/
  */
@@ -88,8 +90,11 @@ const unlessNotFound = (p, fallback) =>
 /** @param {number} limit */
 const clamp = limit => Math.min(Math.max(1, Math.floor(limit)), MAX_READ);
 
-/** @type {BuildRootObject<{ api: Remote }>} */
-export const buildRootObject = ({ E, Far, M, zone }, { api }) => {
+/** How often a follower polls, in milliseconds, unless it asks otherwise. */
+const EVERY = 5000;
+
+/** @type {BuildRootObject<{ api: Remote, timer?: Remote }>} */
+export const buildRootObject = ({ E, Far, M, zone }, { api, timer }) => {
   /** @param {Remote} app */
   const getJson = async app => JSON.parse(await E(app).get());
   /** @param {Remote} app @param {'post' | 'put'} method @param {unknown} body */
@@ -128,18 +133,75 @@ export const buildRootObject = ({ E, Far, M, zone }, { api }) => {
     { since: M.string(), limit: M.number() },
   );
   const Read = M.callWhen().optional(ReadOptions).returns(M.record());
+  const Follow = M.call()
+    .optional(M.splitRecord({}, { since: M.string(), every: M.number() }))
+    .returns(M.remotable('MessageIterator'));
+
+  /** Resolves once `ms` have passed on the timer. @param {number} ms */
+  const sleep = async ms => {
+    if (!timer) throw Error('followMessages: this vat has no timer');
+    /** @type {PromiseWithResolvers<void>} */
+    const woken = Promise.withResolvers();
+    const at = (await E(timer).now()) + ms;
+    await E(timer).wakeAt(at, Far('wakeup', { wake: () => woken.resolve() }));
+    return woken.promise;
+  };
+
+  /**
+   * Messages after `since`, one at a time, from `read`, polled every
+   * `every` milliseconds while there are none. The iterator lasts as long
+   * as this incarnation; to go on after a restart, follow again from the
+   * last message's id.
+   *
+   * @param {{ read: (opts: { since?: string }) => Promise<{ messages: Message[], next?: string }> }} reader
+   * @param {{ since?: string, every?: number }} [opts]
+   */
+  const follow = (reader, { since, every = EVERY } = {}) => {
+    const pause = Math.max(1000, Math.floor(every));
+    let cursor = since;
+    /** @type {Message[]} */
+    const ready = [];
+    /** One step at a time, so concurrent `next()`s don't read twice. */
+    let turn = Promise.resolve();
+    const step = async () => {
+      while (!ready.length) {
+        const { messages, next } = await reader.read({
+          ...(cursor === undefined ? {} : { since: cursor }),
+        });
+        ready.push(...messages);
+        cursor = next;
+        if (!ready.length) await sleep(pause);
+      }
+      return harden({ value: ready.shift(), done: false });
+    };
+    return Far('MessageIterator', {
+      next() {
+        const result = turn.then(step);
+        turn = result.then(
+          () => {},
+          () => {},
+        );
+        return result;
+      },
+      return: () => harden({ value: undefined, done: true }),
+    });
+  };
 
   const makeRoomKit = zone.exoClassKit(
     'MatrixRoom',
     {
       full: M.interface('MatrixRoom', {
         read: Read,
+        followMessages: Follow,
         send: M.callWhen(M.string()).returns(M.string()),
         thread: M.callWhen(M.string()).returns(M.remotable('MatrixThread')),
         readOnly: M.call().returns(M.remotable('MatrixRoom reader')),
         describe: M.call().returns(M.record()),
       }),
-      reader: M.interface('MatrixRoom reader', { read: Read }),
+      reader: M.interface('MatrixRoom reader', {
+        read: Read,
+        followMessages: Follow,
+      }),
     },
     /**
      * @param {string} id
@@ -152,6 +214,10 @@ export const buildRootObject = ({ E, Far, M, zone }, { api }) => {
         /** @param {{ since?: string, limit?: number }} [opts] */
         read(opts) {
           return this.facets.reader.read(opts);
+        },
+        /** @param {{ since?: string, every?: number }} [opts] */
+        followMessages(opts) {
+          return follow(this.facets.reader, opts);
         },
         /** @param {string} text */
         send(text) {
@@ -186,28 +252,41 @@ export const buildRootObject = ({ E, Far, M, zone }, { api }) => {
       reader: {
         /**
          * Messages, oldest first: the latest `limit`, or those after the
-         * position `since`. `next` is the `since` for what comes after.
+         * event `since`. `next` is the `since` for what comes after.
          *
          * @param {{ since?: string, limit?: number }} [opts]
          */
         async read({ since, limit = 50 } = {}) {
-          const messages = E(this.state.room).pathjoin('messages');
+          const { room } = this.state;
+          const messages = E(room).pathjoin('messages');
+          /** @type {Message[]} */
+          let found;
           if (since === undefined) {
             const page = await getJson(
               E(messages).query({ dir: 'b', limit: clamp(limit) }),
             );
-            return harden({
-              messages: [...page.chunk].reverse().flatMap(messagesOf),
-              next: page.start,
-            });
+            found = [...page.chunk].reverse().flatMap(messagesOf);
+          } else {
+            // the position just after `since`, to read on from
+            const { end } = await getJson(
+              E(E(room).pathjoin(`context/${segment('event', since)}`)).query({
+                limit: 0,
+              }),
+            );
+            const page = await getJson(
+              E(messages).query({ dir: 'f', from: end, limit: clamp(limit) }),
+            );
+            found = page.chunk.flatMap(messagesOf);
           }
-          const page = await getJson(
-            E(messages).query({ dir: 'f', from: since, limit: clamp(limit) }),
-          );
+          const next = found.at(-1)?.id ?? since;
           return harden({
-            messages: page.chunk.flatMap(messagesOf),
-            next: page.end ?? since,
+            messages: found,
+            ...(next === undefined ? {} : { next }),
           });
+        },
+        /** @param {{ since?: string, every?: number }} [opts] */
+        followMessages(opts) {
+          return follow(this.facets.reader, opts);
         },
       },
     },
@@ -218,11 +297,15 @@ export const buildRootObject = ({ E, Far, M, zone }, { api }) => {
     {
       full: M.interface('MatrixThread', {
         read: Read,
+        followMessages: Follow,
         send: M.callWhen(M.string()).returns(M.string()),
         readOnly: M.call().returns(M.remotable('MatrixThread reader')),
         describe: M.call().returns(M.record()),
       }),
-      reader: M.interface('MatrixThread reader', { read: Read }),
+      reader: M.interface('MatrixThread reader', {
+        read: Read,
+        followMessages: Follow,
+      }),
     },
     /**
      * @param {string} roomId
@@ -236,6 +319,10 @@ export const buildRootObject = ({ E, Far, M, zone }, { api }) => {
         /** @param {{ since?: string, limit?: number }} [opts] */
         read(opts) {
           return this.facets.reader.read(opts);
+        },
+        /** @param {{ since?: string, every?: number }} [opts] */
+        followMessages(opts) {
+          return follow(this.facets.reader, opts);
         },
         /** @param {string} text */
         send(text) {
@@ -279,6 +366,10 @@ export const buildRootObject = ({ E, Far, M, zone }, { api }) => {
           const messages = since === undefined ? all : all.slice(after + 1);
           const next = all.at(-1)?.id ?? since;
           return harden({ messages, ...(next === undefined ? {} : { next }) });
+        },
+        /** @param {{ since?: string, every?: number }} [opts] */
+        followMessages(opts) {
+          return follow(this.facets.reader, opts);
         },
       },
     },

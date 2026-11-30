@@ -12,9 +12,12 @@
  * What a bot sends mentions no one: `allowed_mentions` is empty, so a
  * holder of a channel can't ping `@everyone`, a role, or a user.
  *
- * Reading is by REST, `read({ since })` for what's new since a message
- * id: there's no gateway (websocket) here. In a guild, a bot reads
- * message text only with the Message Content intent turned on.
+ * `read({ since })` answers what's new since a message id, by REST.
+ * `followMessages({ since })` answers an async iterator of messages, one
+ * at a time, as endo's `followMessages` does; here it polls `read` on the
+ * timer, but a gateway (websocket) feed could answer the same iterator.
+ * In a guild, a bot reads message text only with the Message Content
+ * intent turned on.
  *
  * @see https://discord.com/developers/docs/resources/channel
  * @see https://discord.com/developers/docs/resources/message
@@ -71,8 +74,11 @@ const byId = (a, b) => {
   return x < y ? -1 : x > y ? 1 : 0;
 };
 
-/** @type {BuildRootObject<{ api: Remote }>} */
-export const buildRootObject = ({ E, Far, M, zone }, { api }) => {
+/** How often a follower polls, in milliseconds, unless it asks otherwise. */
+const EVERY = 5000;
+
+/** @type {BuildRootObject<{ api: Remote, timer?: Remote }>} */
+export const buildRootObject = ({ E, Far, M, zone }, { api, timer }) => {
   /** @param {Remote} app */
   const getJson = async app => JSON.parse(await E(app).get());
   /** @param {Remote} app @param {unknown} body */
@@ -87,18 +93,75 @@ export const buildRootObject = ({ E, Far, M, zone }, { api }) => {
     { since: M.string(), limit: M.number() },
   );
   const Read = M.callWhen().optional(ReadOptions).returns(M.record());
+  const Follow = M.call()
+    .optional(M.splitRecord({}, { since: M.string(), every: M.number() }))
+    .returns(M.remotable('MessageIterator'));
+
+  /** Resolves once `ms` have passed on the timer. @param {number} ms */
+  const sleep = async ms => {
+    if (!timer) throw Error('followMessages: this vat has no timer');
+    /** @type {PromiseWithResolvers<void>} */
+    const woken = Promise.withResolvers();
+    const at = (await E(timer).now()) + ms;
+    await E(timer).wakeAt(at, Far('wakeup', { wake: () => woken.resolve() }));
+    return woken.promise;
+  };
+
+  /**
+   * Messages after `since`, one at a time, from `read`, polled every
+   * `every` milliseconds while there are none. The iterator lasts as long
+   * as this incarnation; to go on after a restart, follow again from the
+   * last message's id.
+   *
+   * @param {{ read: (opts: { since?: string }) => Promise<{ messages: Message[], next?: string }> }} reader
+   * @param {{ since?: string, every?: number }} [opts]
+   */
+  const follow = (reader, { since, every = EVERY } = {}) => {
+    const pause = Math.max(1000, Math.floor(every));
+    let cursor = since;
+    /** @type {Message[]} */
+    const ready = [];
+    /** One step at a time, so concurrent `next()`s don't read twice. */
+    let turn = Promise.resolve();
+    const step = async () => {
+      while (!ready.length) {
+        const { messages, next } = await reader.read({
+          ...(cursor === undefined ? {} : { since: cursor }),
+        });
+        ready.push(...messages);
+        cursor = next;
+        if (!ready.length) await sleep(pause);
+      }
+      return harden({ value: ready.shift(), done: false });
+    };
+    return Far('MessageIterator', {
+      next() {
+        const result = turn.then(step);
+        turn = result.then(
+          () => {},
+          () => {},
+        );
+        return result;
+      },
+      return: () => harden({ value: undefined, done: true }),
+    });
+  };
 
   const makeChannelKit = zone.exoClassKit(
     'DiscordChannel',
     {
       full: M.interface('DiscordChannel', {
         read: Read,
+        followMessages: Follow,
         send: M.callWhen(M.string()).returns(M.string()),
         thread: M.callWhen(M.string()).returns(M.remotable('DiscordChannel')),
         readOnly: M.call().returns(M.remotable('DiscordChannel reader')),
         describe: M.call().returns(M.record()),
       }),
-      reader: M.interface('DiscordChannel reader', { read: Read }),
+      reader: M.interface('DiscordChannel reader', {
+        read: Read,
+        followMessages: Follow,
+      }),
     },
     /**
      * @param {string} id
@@ -118,6 +181,10 @@ export const buildRootObject = ({ E, Far, M, zone }, { api }) => {
         /** @param {{ since?: string, limit?: number }} [opts] */
         read(opts) {
           return this.facets.reader.read(opts);
+        },
+        /** @param {{ since?: string, every?: number }} [opts] */
+        followMessages(opts) {
+          return follow(this.facets.reader, opts);
         },
         /**
          * Send `text`, mentioning no one.
@@ -174,6 +241,10 @@ export const buildRootObject = ({ E, Far, M, zone }, { api }) => {
           const messages = raw.map(messageOf).sort(byId);
           const next = messages.length ? messages.at(-1)?.id : since;
           return harden({ messages, ...(next === undefined ? {} : { next }) });
+        },
+        /** @param {{ since?: string, every?: number }} [opts] */
+        followMessages(opts) {
+          return follow(this.facets.reader, opts);
         },
       },
     },

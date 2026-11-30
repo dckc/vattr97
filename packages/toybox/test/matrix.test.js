@@ -100,6 +100,10 @@ const makeHomeserver = () => {
         ? json({ via: ['hs.example'] })
         : notFound();
     }
+    if (what === 'context') {
+      const at = events.findIndex(e => e.event_id === more[0]);
+      return at < 0 ? notFound() : json({ end: `t${at + 1}` });
+    }
     if (what === 'event') {
       const ev = events.find(e => e.event_id === more[0]);
       return ev ? json(ev) : notFound();
@@ -144,13 +148,39 @@ const makeHomeserver = () => {
 };
 
 /**
+ * A timer whose wakeups come when the test says: `sleeping()` resolves
+ * once a wakeup is set, and `tick()` wakes every one set so far.
+ */
+const makeManualTimer = () => {
+  /** @type {Remote[]} */
+  const due = [];
+  /** @type {PromiseWithResolvers<void>} */
+  let armed = Promise.withResolvers();
+  const timer = Far('timer', {
+    now: () => 0,
+    /** @param {number} _at @param {Remote} handler */
+    wakeAt: (_at, handler) => {
+      due.push(handler);
+      armed.resolve();
+    },
+  });
+  const tick = async () => {
+    await armed.promise;
+    armed = Promise.withResolvers();
+    for (const handler of due.splice(0)) await E(handler).wake(0);
+  };
+  return { timer, tick, sleeping: () => armed.promise };
+};
+
+/**
  * One incarnation of a webapp vat and a Matrix vat on `kv`, the Matrix
  * vat's API a WebApp for `hs.example` with the bot's token.
  *
  * @param {Vatstore} kv
  * @param {(request: Request) => Promise<Response>} site
+ * @param {Remote} [timer]
  */
-const incarnate = async (kv, site) => {
+const incarnate = async (kv, site, timer) => {
   const send = () => Promise.reject(Error('this vat imports nothing'));
   const ls = makeLiveslots({ send, kv });
   const { zone } = ls;
@@ -175,7 +205,7 @@ const incarnate = async (kv, site) => {
     'content-type': 'application/json',
   });
   /** @type {Remote} */
-  const account = buildMatrix(powers, { api });
+  const account = buildMatrix(powers, { api, timer });
   return { ls, account };
 };
 
@@ -300,4 +330,29 @@ test('a room facet is durable, and transaction ids stay unique across incarnatio
     timeline['!a:hs'].map(e => e.content.body),
     ['one', 'two'],
   );
+});
+
+test('followMessages yields each message, then waits on the timer for more', async () => {
+  const { site } = makeHomeserver();
+  const { timer, tick, sleeping } = makeManualTimer();
+  const { account } = await incarnate(makeKv(), site, timer);
+  const a = await E(account).room('!a:hs');
+  const first = await E(a).send('one');
+  await E(a).send('two');
+  const it = await E(E(a).readOnly()).followMessages({ since: first });
+  assert.equal((await E(it).next()).value.text, 'two');
+  const pending = E(it).next();
+  await sleeping();
+  await E(a).send('three');
+  await tick();
+  assert.deepEqual(
+    [(await pending).value.text, (await pending).done],
+    ['three', false],
+  );
+  const root = await E(a).send('topic');
+  const thread = await E(a).thread(root);
+  await E(thread).send('in the thread');
+  const replies = await E(thread).followMessages();
+  const reply = E(replies).next();
+  assert.equal((await reply).value.text, 'in the thread');
 });

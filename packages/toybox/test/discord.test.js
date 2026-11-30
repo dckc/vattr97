@@ -110,13 +110,39 @@ const makeDiscord = () => {
 };
 
 /**
+ * A timer whose wakeups come when the test says: `sleeping()` resolves
+ * once a wakeup is set, and `tick()` wakes every one set so far.
+ */
+const makeManualTimer = () => {
+  /** @type {Remote[]} */
+  const due = [];
+  /** @type {PromiseWithResolvers<void>} */
+  let armed = Promise.withResolvers();
+  const timer = Far('timer', {
+    now: () => 0,
+    /** @param {number} _at @param {Remote} handler */
+    wakeAt: (_at, handler) => {
+      due.push(handler);
+      armed.resolve();
+    },
+  });
+  const tick = async () => {
+    await armed.promise;
+    armed = Promise.withResolvers();
+    for (const handler of due.splice(0)) await E(handler).wake(0);
+  };
+  return { timer, tick, sleeping: () => armed.promise };
+};
+
+/**
  * One incarnation of a webapp vat and a Discord vat on `kv`, the Discord
  * vat's API a WebApp for `discord.example` with the bot's token.
  *
  * @param {Vatstore} kv
  * @param {(request: Request) => Promise<Response>} site
+ * @param {Remote} [timer]
  */
-const incarnate = async (kv, site) => {
+const incarnate = async (kv, site, timer) => {
   const send = () => Promise.reject(Error('this vat imports nothing'));
   const ls = makeLiveslots({ send, kv });
   const { zone } = ls;
@@ -141,7 +167,7 @@ const incarnate = async (kv, site) => {
     'content-type': 'application/json',
   });
   /** @type {Remote} */
-  const bot = buildDiscord(powers, { api });
+  const bot = buildDiscord(powers, { api, timer });
   return { ls, bot };
 };
 
@@ -251,5 +277,39 @@ test('a channel facet is durable: the next incarnation revives it', async () => 
   assert.deepEqual(
     (await E(r).read()).messages.map((/** @type {Message} */ m) => m.text),
     ['still here'],
+  );
+});
+
+test('followMessages yields each message, then waits on the timer for more', async () => {
+  const { site } = makeDiscord();
+  const { timer, tick, sleeping } = makeManualTimer();
+  const { bot } = await incarnate(makeKv(), site, timer);
+  const general = await E(E(bot).guild('1')).channel('11');
+  await E(general).send('one');
+  await E(general).send('two');
+  const it = await E(E(general).readOnly()).followMessages();
+  assert.equal((await E(it).next()).value.text, 'one');
+  assert.equal((await E(it).next()).value.text, 'two');
+  const pending = E(it).next();
+  await sleeping();
+  await E(general).send('three');
+  await tick();
+  assert.deepEqual(
+    [(await pending).value.text, (await pending).done],
+    ['three', false],
+  );
+  assert.deepEqual(await E(it).return(), { value: undefined, done: true });
+});
+
+test('followMessages needs a timer only once it has to wait', async () => {
+  const { site } = makeDiscord();
+  const { bot } = await incarnate(makeKv(), site);
+  const general = await E(E(bot).guild('1')).channel('11');
+  await E(general).send('one');
+  const it = await E(general).followMessages();
+  assert.equal((await E(it).next()).value.text, 'one');
+  await assert.rejects(
+    E(it).next(),
+    /^Error: followMessages: this vat has no timer$/,
   );
 });
