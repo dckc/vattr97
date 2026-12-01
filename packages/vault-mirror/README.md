@@ -13,7 +13,7 @@ node src/server.js ~/vault-mirror/vault --host 127.0.0.1 --port 8857
 
 Or `make serve`, to run it as a systemd user service, restarted when it stops, and `make tailscale` to serve it to the tailnet over HTTPS. It listens on loopback only, so tailscale going down and up doesn't touch it.
 
-It writes only under that directory (never into its `.git`), and prints the plugin URL. The URL's `#fragment` is the key, kept beside the directory in `.vault.vault-mirror-key`; the plugin sends it in each request's body.
+It writes only under that directory (never into its `.git`). Its key is kept beside the directory, in `.vault.vault-mirror-key`; the plugin URL is `https://HOST:PORT/#` and the key, and the plugin sends the key in each request's body.
 
 ## The plugin
 

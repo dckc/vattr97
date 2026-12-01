@@ -128,6 +128,6 @@ const server = createServer(async (req, res) => {
 });
 server.listen(Number(values.port), values.host, () =>
   console.log(
-    `mirroring into ${root}\nplugin URL: http://${values.host}:${values.port}/#${key}`,
+    `mirroring into ${root} on ${values.host}:${values.port}; key in ${keyFile}`,
   ),
 );
