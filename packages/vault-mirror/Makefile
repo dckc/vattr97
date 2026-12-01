@@ -1,7 +1,7 @@
 # Run the mirror on this machine as a systemd user service.
 
 PORT ?= 8857
-VAULT_DIR ?= $(HOME)/oros-bots/.vault-mirror/vault
+VAULT_DIR ?= $(HOME)/Drafts/vault-mirror/vault
 NODE ?= $(shell command -v node)
 UNIT = $(HOME)/.config/systemd/user/vault-mirror.service
 
@@ -23,9 +23,10 @@ logs: ## follow the mirror's log
 dist/vault-mirror/main.js: build.js manifest.json $(wildcard src/*.js)
 	node build.js
 
+# Rewritten each time, so a new VAULT_DIR or PORT takes effect.
 # It listens on loopback only, so tailscale going down or up doesn't touch
 # it; tailscale serve's config persists across restarts.
-$(UNIT): Makefile
+$(UNIT): FORCE
 	mkdir -p $(@D)
 	printf '%s\n' \
 	  '[Unit]' \
@@ -40,4 +41,4 @@ $(UNIT): Makefile
 	  '[Install]' \
 	  'WantedBy=default.target' > $@
 
-.PHONY: help serve tailscale logs
+.PHONY: help serve tailscale logs FORCE
