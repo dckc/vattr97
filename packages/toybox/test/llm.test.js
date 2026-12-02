@@ -1,0 +1,310 @@
+/** @file The LLM bridge, the Llm kind, and the backlog planner, in one process: liveslots over in-memory vatstores, a fetch device over the bridge's handler, and a scripted model. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { E, Far } from '@endo/far';
+import { M } from '@endo/patterns';
+import { makeLiveslots } from '../src/vat/liveslots.js';
+import { makeFetchDevice } from '../src/devices/fetch.js';
+import {
+  claudeArgs,
+  makeBridgeHandler,
+  makeClaudeAsk,
+  parseClaudeOutput,
+} from '../src/llm-bridge.js';
+import { buildRootObject as buildWebApp } from '../examples/webapp.js';
+import { buildRootObject as buildLlm } from '../examples/llm.js';
+import {
+  buildRootObject as buildPlanner,
+  MAX_STEPS,
+  PLAN_SCHEMA,
+  SYSTEM,
+} from '../examples/backlog/planner.js';
+import { makeMemoryVatstore } from './memory-vatstore.js';
+
+/** @import { Remote, SqlDatabase } from '../src/types.js' */
+/** @import { Answer, Question } from '../src/llm-bridge.js' */
+
+const SECRET = 's3cret';
+const BRIDGE = 'http://bridge.example/ask';
+
+/** A db for vats that use none. */
+const noDb = /** @type {SqlDatabase} */ (harden({}));
+const endowment = () => {
+  throw Error('no endowments here');
+};
+
+/** Powers over a fresh in-memory vatstore, for one vat. */
+const powers = () => {
+  const send = () => Promise.reject(Error('this vat imports nothing'));
+  const { zone } = makeLiveslots({ send, kv: makeMemoryVatstore() });
+  assert.ok(zone);
+  return harden({ E, Far, M, zone, db: noDb, endowment });
+};
+
+/**
+ * A bridge at bridge.example, its model answering as `model` does; and
+ * what it was asked, in order.
+ *
+ * @param {(q: Question) => Answer} model
+ */
+const makeBridge = model => {
+  /** @type {Question[]} */
+  const asked = [];
+  const handler = makeBridgeHandler({
+    secret: SECRET,
+    ask: async q => (asked.push(q), model(q)),
+  });
+  /** @param {Request} request */
+  const site = async request =>
+    new URL(request.url).host === 'bridge.example'
+      ? handler(request)
+      : new Response('egress refused', { status: 403 });
+  return { asked, handler, site };
+};
+
+/**
+ * An Llm at a bridge whose model answers as `model` does, as a host would
+ * make it: a WebApp at the bridge's `/ask`, with the secret in its headers.
+ *
+ * @param {(q: Question) => Answer} model
+ */
+const makeLlm = model => {
+  const bridge = makeBridge(model);
+  // one zone for every vat here: in one process, a durable object can hold
+  // only its own zone's objects, where in a kernel it would hold imports
+  const vatPowers = powers();
+  const webApps = buildWebApp(vatPowers, {
+    egress: makeFetchDevice(bridge.site),
+  });
+  /** @type {Remote} */
+  const endpoint = /** @type {any} the maker as the vat defines it */ (webApps)
+    .makeWebApp(BRIDGE)
+    .withHeaders({ authorization: `Bearer ${SECRET}` });
+  /** @type {any} the maker as the vat defines it */
+  const llms = buildLlm(vatPowers, undefined);
+  return { ...bridge, vatPowers, llm: llms.makeLlm(endpoint) };
+};
+
+/** @param {string} body @param {Record<string, string>} [headers] */
+const post = (body, headers = { authorization: `Bearer ${SECRET}` }) =>
+  new Request(BRIDGE, { method: 'POST', headers, body });
+
+test('the bridge answers POST /ask from who shows its secret, with a well-formed question', async () => {
+  const { handler, asked } = makeBridge(() => ({ text: 'hi' }));
+  /** @param {Request} r */
+  const status = async r => (await handler(r)).status;
+  assert.equal(await status(new Request('http://bridge.example/other')), 404);
+  assert.equal(await status(new Request(BRIDGE)), 405);
+  assert.equal(await status(post('{}', {})), 401);
+  assert.equal(
+    await status(post('{}', { authorization: 'Bearer wrong' })),
+    401,
+  );
+  assert.equal(await status(post('not json')), 400);
+  for (const bad of [
+    [],
+    { system: 's' },
+    { system: 's', prompt: 1 },
+    { system: 's', prompt: 'p', model: 'opus' },
+    { system: 's', prompt: 'p', schema: [] },
+    { system: 's', prompt: 'x'.repeat(32_001) },
+  ]) {
+    const res = await handler(post(JSON.stringify(bad)));
+    assert.equal(res.status, 400, JSON.stringify(bad).slice(0, 60));
+  }
+  assert.deepEqual(asked, [], 'nothing bad reached the model');
+  const ok = await handler(post(JSON.stringify({ system: 's', prompt: 'p' })));
+  assert.deepEqual(
+    { status: ok.status, body: await ok.json() },
+    { status: 200, body: { text: 'hi' } },
+  );
+  assert.deepEqual(asked, [{ system: 's', prompt: 'p' }]);
+});
+
+test('the bridge says the model failed, and not why, when it does', async () => {
+  /** @type {string[]} */
+  const logged = [];
+  const handler = makeBridgeHandler({
+    secret: SECRET,
+    ask: async () => {
+      throw Error('token expired for someone@example.com');
+    },
+    log: m => void logged.push(m),
+  });
+  const res = await handler(post(JSON.stringify({ system: 's', prompt: 'p' })));
+  assert.equal(res.status, 502);
+  assert.deepEqual(await res.json(), { error: 'the model failed' });
+  assert.match(logged.join(''), /token expired/);
+});
+
+test('claude -p runs with no tools, MCP servers, settings, or session; the prompt goes on stdin', async () => {
+  const schema = { type: 'object' };
+  assert.deepEqual(claudeArgs({ system: 'sys', schema }, 'haiku'), [
+    '-p',
+    '--output-format',
+    'json',
+    '--tools',
+    '',
+    '--strict-mcp-config',
+    '--setting-sources',
+    '',
+    '--disable-slash-commands',
+    '--no-session-persistence',
+    '--system-prompt',
+    'sys',
+    '--json-schema',
+    '{"type":"object"}',
+    '--model',
+    'haiku',
+  ]);
+  /** @type {[string[], string][]} */
+  const runs = [];
+  const ask = makeClaudeAsk({
+    run: async (args, stdin) => {
+      runs.push([args, stdin]);
+      return JSON.stringify({ is_error: false, result: 'hello' });
+    },
+  });
+  assert.deepEqual(await ask({ system: 'sys', prompt: 'the prompt' }), {
+    text: 'hello',
+  });
+  assert.equal(runs[0][1], 'the prompt');
+  assert.ok(!runs[0][0].includes('the prompt'), 'not in argv');
+  assert.ok(!runs[0][0].includes('--model'), "the CLI's default model");
+
+  assert.deepEqual(
+    parseClaudeOutput(
+      JSON.stringify({
+        is_error: false,
+        result: '{}',
+        structured_output: { a: 1 },
+      }),
+      true,
+    ),
+    { json: { a: 1 } },
+  );
+  assert.throws(
+    () =>
+      parseClaudeOutput(
+        JSON.stringify({ is_error: true, subtype: 'error_max_turns' }),
+        false,
+      ),
+    /claude: error_max_turns/,
+  );
+  assert.throws(
+    () =>
+      parseClaudeOutput(JSON.stringify({ is_error: false, result: 'x' }), true),
+    /no structured_output/,
+  );
+});
+
+test("an Llm asks through its endpoint, the bridge's secret in headers it can't read", async () => {
+  const { llm, asked } = makeLlm(({ schema }) =>
+    schema ? { json: { word: 'ok' } } : { text: 'plain' },
+  );
+  assert.equal(await E(llm).ask('sys', 'hi'), 'plain');
+  assert.deepEqual(await E(llm).askJson('sys', 'hi', { type: 'object' }), {
+    word: 'ok',
+  });
+  assert.deepEqual(asked, [
+    { system: 'sys', prompt: 'hi' },
+    { system: 'sys', prompt: 'hi', schema: { type: 'object' } },
+  ]);
+  // an Llm has ask and askJson, and nothing that shows its endpoint
+  const methods = /** @type {string[]} */ (
+    await E(llm).__getMethodNames__()
+  ).filter(name => !name.startsWith('__'));
+  assert.deepEqual(methods.sort(), ['ask', 'askJson']);
+  await assert.rejects(E(llm).ask('sys', 1), /Must be a string/);
+});
+
+test('an Llm made with the wrong secret, or a bridge answering garbage, fails plainly', async () => {
+  const bridge = makeBridge(() => ({ text: 'never' }));
+  const vatPowers = powers();
+  const webApps = /** @type {any} */ (
+    buildWebApp(vatPowers, { egress: makeFetchDevice(bridge.site) })
+  );
+  /** @type {any} */
+  const llms = buildLlm(vatPowers, undefined);
+  const wrong = llms.makeLlm(
+    webApps.makeWebApp(BRIDGE).withHeaders({ authorization: 'Bearer nope' }),
+  );
+  await assert.rejects(
+    E(wrong).ask('s', 'p'),
+    /^Error: 401 on http:\/\/bridge\.example\/ask/,
+  );
+
+  const garbage = makeLlm(() => /** @type {any} */ ({ nope: 1 })).llm;
+  await assert.rejects(E(garbage).ask('s', 'p'), /llm: no text in answer/);
+  await assert.rejects(
+    E(garbage).askJson('s', 'p', {}),
+    /llm: no json in answer/,
+  );
+});
+
+/** @param {unknown} json a model that answers `json` to whatever it's asked */
+const planner = json => {
+  const { llm, asked, vatPowers } = makeLlm(() => ({ json }));
+  /** @type {any} the planner as the vat defines it */
+  const p = buildPlanner(vatPowers, { llm });
+  return { planner: p, asked };
+};
+
+test('the planner asks for a plan of fixed shape, and hands back one that fits', async () => {
+  const plan = {
+    summary: 'File the login bug and close #3.',
+    steps: [
+      { op: 'createIssue', title: 'Fix login', labels: ['bug'] },
+      { op: 'comment', issue: 3, body: 'Duplicate of the login bug.' },
+      { op: 'close', issue: 3 },
+      { op: 'label', issue: 4, add: ['p1'], remove: ['p3'] },
+      { op: 'list', state: 'open' },
+    ],
+  };
+  const { planner: p, asked } = planner(plan);
+  assert.deepEqual(await E(p).propose('file the login bug; #3 dupes it'), plan);
+  assert.deepEqual(asked, [
+    {
+      system: SYSTEM,
+      prompt: 'file the login bug; #3 dupes it',
+      schema: PLAN_SCHEMA,
+    },
+  ]);
+  assert.deepEqual(
+    await E(
+      planner({ summary: 'Not about the backlog.', steps: [] }).planner,
+    ).propose("what's the weather?"),
+    { summary: 'Not about the backlog.', steps: [] },
+  );
+});
+
+test("the planner refuses a plan that doesn't fit, whatever the model says", async () => {
+  /** @param {unknown[]} steps */
+  const withSteps = steps => ({ summary: 's', steps });
+  for (const [bad, why] of /** @type {[unknown, RegExp][]} */ ([
+    [{ steps: [] }, /summary/],
+    [{ summary: 's', steps: [], extra: 1 }, /extra/],
+    [withSteps([{ op: 'deleteRepo' }]), /deleteRepo|op/],
+    [withSteps([{ op: 'close', issue: 3, repo: 'other/repo' }]), /repo/],
+    [withSteps([{ op: 'close', issue: '3' }]), /issue|number/],
+    [withSteps([{ op: 'close', issue: 0 }]), /issue|0/],
+    [withSteps([{ op: 'close', issue: 2.5 }]), /whole number/],
+    [withSteps([{ op: 'comment', issue: 3 }]), /body/],
+    [
+      withSteps([{ op: 'createIssue', title: 't', labels: 'bug' }]),
+      /labels|array/,
+    ],
+    [withSteps([{ op: 'list', state: 'all' }]), /all|state/],
+    [
+      withSteps(Array(MAX_STEPS + 1).fill({ op: 'list' })),
+      /Array length .* must be <= limit/,
+    ],
+    ['just text', /summary|copyRecord|record/],
+  ])) {
+    await assert.rejects(
+      E(planner(bad).planner).propose('anything'),
+      why,
+      JSON.stringify(bad).slice(0, 80),
+    );
+  }
+});
