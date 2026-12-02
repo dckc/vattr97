@@ -3,7 +3,9 @@
  * host would: the test opens an admin session, makes a WebApp at an LLM
  * bridge on localhost, an Llm over it, and a planner holding only that
  * Llm, and asks for plans, across restarts. The bridge's model is scripted;
- * with LLM_LIVE=1, one more test asks `claude -p` for real.
+ * with LLM_LIVE=1, one more test asks `claude -p` for real, or with
+ * LLM_BRIDGE_URL and LLM_BRIDGE_SECRET, a bridge already running, such as
+ * llm-bridge.compose.yaml's.
  */
 import { spawn } from 'node:child_process';
 import {
@@ -89,16 +91,27 @@ const worldP = (async () => {
 })();
 
 /**
- * A toybox with a planner over a bridge whose model is `ask`, as a host
- * would set it up; `t.after` takes it down.
+ * A bridge on localhost whose model is `ask`; `t.after` closes it.
  *
  * @param {import('node:test').TestContext} t
  * @param {Ask} ask
  */
-const setUp = async (t, ask) => {
-  const { startToybox, makeDir, kvat, serveBridge } = await worldP;
+const localBridge = async (t, ask) => {
+  const { serveBridge } = await worldP;
   const bridge = await serveBridge(ask);
   t.after(bridge.close);
+  return { url: bridge.url, secret: SECRET };
+};
+
+/**
+ * A toybox with a planner over the bridge at `url`, as a host would set it
+ * up; `t.after` takes it down.
+ *
+ * @param {import('node:test').TestContext} t
+ * @param {{ url: string, secret: string }} bridge
+ */
+const setUp = async (t, bridge) => {
+  const { startToybox, makeDir, kvat } = await worldP;
   const dir = await makeDir('toybox-backlog-');
   t.after(dir.remove);
   // here the lan device reaches loopback, where the bridge is
@@ -112,7 +125,7 @@ const setUp = async (t, ask) => {
     egress: await k.makeDevice('lan'),
   });
   const endpoint = await E(E(webApps.root).makeWebApp(bridge.url)).withHeaders({
-    authorization: `Bearer ${SECRET}`,
+    authorization: `Bearer ${bridge.secret}`,
   });
   const llms = await k.createVat(await kvat('llm.js'));
   const llm = await E(llms.root).makeLlm(endpoint);
@@ -132,10 +145,11 @@ test('a host gives a planner an Llm and nothing else; it plans through the bridg
     summary: 'File the login bug.',
     steps: [{ op: 'createIssue', title: 'Fix login', labels: ['bug'] }],
   };
-  const { planner, admins } = await setUp(t, async q => {
+  const bridge = await localBridge(t, async q => {
     asked.push(q);
     return { json: answer };
   });
+  const { planner, admins } = await setUp(t, bridge);
 
   assert.deepEqual(
     await E(planner.root).propose('the login is broken'),
@@ -161,25 +175,43 @@ test('a host gives a planner an Llm and nothing else; it plans through the bridg
   );
 });
 
+/**
+ * The bridge a live test asks: the one at LLM_BRIDGE_URL, such as the
+ * container's (llm-bridge.Dockerfile), or else one here over `claude -p`.
+ *
+ * @param {import('node:test').TestContext} t
+ */
+const liveBridge = async t => {
+  const { LLM_BRIDGE_URL: url, LLM_BRIDGE_SECRET: secret } = process.env;
+  if (url) {
+    if (!secret) throw Error('LLM_BRIDGE_URL needs LLM_BRIDGE_SECRET');
+    return { url, secret };
+  }
+  const scratch = await mkdtemp(join(tmpdir(), 'llm-bridge-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const ask = makeClaudeAsk({
+    model: process.env.LLM_MODEL ?? 'haiku',
+    run: (args, stdin) =>
+      new Promise((resolve, reject) => {
+        const child = spawn('claude', args, { cwd: scratch });
+        let out = '';
+        child.stdout.on('data', c => (out += c));
+        child.on('error', reject);
+        child.on('close', () => resolve(out));
+        child.stdin.end(stdin);
+      }),
+  });
+  return localBridge(t, ask);
+};
+
 test(
-  'with LLM_LIVE=1, the planner plans through `claude -p` on this machine',
-  { skip: !process.env.LLM_LIVE, timeout: 180_000 },
+  'with LLM_LIVE=1 or LLM_BRIDGE_URL, the planner plans through a real model',
+  {
+    skip: !process.env.LLM_LIVE && !process.env.LLM_BRIDGE_URL,
+    timeout: 180_000,
+  },
   async t => {
-    const scratch = await mkdtemp(join(tmpdir(), 'llm-bridge-'));
-    t.after(() => rm(scratch, { recursive: true, force: true }));
-    const ask = makeClaudeAsk({
-      model: process.env.LLM_MODEL ?? 'haiku',
-      run: (args, stdin) =>
-        new Promise((resolve, reject) => {
-          const child = spawn('claude', args, { cwd: scratch });
-          let out = '';
-          child.stdout.on('data', c => (out += c));
-          child.on('error', reject);
-          child.on('close', () => resolve(out));
-          child.stdin.end(stdin);
-        }),
-    });
-    const { planner } = await setUp(t, ask);
+    const { planner } = await setUp(t, await liveBridge(t));
     /** @type {any} */
     const plan = await E(planner.root).propose(
       'Open a ticket to fix the flaky login test, labeled bug, and close #12.',

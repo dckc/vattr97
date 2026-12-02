@@ -133,7 +133,13 @@ export const parseClaudeOutput = (stdout, structured) => {
   /** @type {unknown} */
   const out = JSON.parse(stdout);
   if (!isRecord(out)) throw Error('claude: output is not an object');
-  if (out.is_error) throw Error(`claude: ${out.subtype ?? 'error'}`);
+  if (out.is_error) {
+    // its subtype can say `success` when it isn't; its result says why
+    const why =
+      typeof out.result === 'string' ? out.result.slice(0, 200) : out.subtype;
+    const status = out.api_error_status ? ` (${out.api_error_status})` : '';
+    throw Error(`claude: ${why ?? 'error'}${status}`);
+  }
   if (structured) {
     if (!('structured_output' in out))
       throw Error('claude: no structured_output');
@@ -188,9 +194,11 @@ export const nodeListener = (handler, origin) => (req, res) => {
   });
 };
 
-const HELP = `usage: llm-bridge [--port N] [--model M]
+const HELP = `usage: llm-bridge [--host H] [--port N] [--model M]
 
-Serves POST /ask on 127.0.0.1:N (8790 by default), answered by \`claude -p\`.
+Serves POST /ask on H:N (127.0.0.1:8790 by default), answered by
+\`claude -p\`. Listen elsewhere than loopback only where something else
+keeps it local, as a container whose port is published on 127.0.0.1.
 Its secret is LLM_BRIDGE_SECRET, or a new one it prints. claude
 authenticates as it would anyway: CLAUDE_CODE_OAUTH_TOKEN (from
 \`claude setup-token\`) for a subscription, or your login.
@@ -221,7 +229,11 @@ export const main = async ({
   try {
     ({ values } = parseArgs({
       args,
-      options: { port: { type: 'string' }, model: { type: 'string' } },
+      options: {
+        host: { type: 'string' },
+        port: { type: 'string' },
+        model: { type: 'string' },
+      },
     }));
   } catch {
     return print(HELP);
@@ -234,10 +246,11 @@ export const main = async ({
     secret: theSecret,
     log,
   });
-  const origin = `http://127.0.0.1:${port}`;
+  const host = values.host ?? '127.0.0.1';
+  const origin = `http://${host.includes(':') ? `[${host}]` : host}:${port}`;
   const server = createServer(nodeListener(handler, origin));
   await new Promise(resolve =>
-    server.listen(port, '127.0.0.1', () => resolve(undefined)),
+    server.listen(port, host, () => resolve(undefined)),
   );
   print(`llm bridge: ${origin}/ask\n`);
   if (!secret) print(`secret: ${theSecret}\n`);

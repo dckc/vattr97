@@ -191,6 +191,20 @@ test('claude -p runs with no tools, MCP servers, settings, or session; the promp
       ),
     /claude: error_max_turns/,
   );
+  // a bad token: is_error, yet subtype success; the result says why
+  assert.throws(
+    () =>
+      parseClaudeOutput(
+        JSON.stringify({
+          is_error: true,
+          subtype: 'success',
+          api_error_status: 401,
+          result: 'Failed to authenticate. API Error: 401 Invalid bearer token',
+        }),
+        false,
+      ),
+    /^Error: claude: Failed to authenticate\. .* \(401\)$/,
+  );
   assert.throws(
     () =>
       parseClaudeOutput(JSON.stringify({ is_error: false, result: 'x' }), true),
