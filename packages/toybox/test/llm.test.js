@@ -10,9 +10,9 @@ import {
   makeBridgeHandler,
   makeClaudeAsk,
   parseClaudeOutput,
-} from '../src/llm-bridge.js';
+} from '../examples/backlog/llm-bridge.js';
 import { buildRootObject as buildWebApp } from '../examples/webapp.js';
-import { buildRootObject as buildLlm } from '../examples/llm.js';
+import { buildRootObject as buildLlm } from '../examples/backlog/llm.js';
 import {
   buildRootObject as buildPlanner,
   MAX_STEPS,
@@ -22,7 +22,7 @@ import {
 import { makeMemoryVatstore } from './memory-vatstore.js';
 
 /** @import { Remote, SqlDatabase } from '../src/types.js' */
-/** @import { Answer, Question } from '../src/llm-bridge.js' */
+/** @import { Answer, Question } from '../examples/backlog/llm-bridge.js' */
 
 const SECRET = 's3cret';
 const BRIDGE = 'http://bridge.example/ask';

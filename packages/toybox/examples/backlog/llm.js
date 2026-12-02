@@ -4,13 +4,13 @@
  * Schema, JSON that fits it.
  *
  * An Llm is made from an endpoint, a WebApp at an LLM bridge's `/ask` (see
- * src/llm-bridge.js), whose headers carry the bridge's secret. Whoever
+ * llm-bridge.js), whose headers carry the bridge's secret. Whoever
  * makes the endpoint decides the bridge, and so the provider and the model;
  * the Llm's holder sees none of them, and can't reach the endpoint's URL,
  * headers, or any other path.
  */
 
-/** @import { BuildRootObject, Remote } from '../src/types.js' */
+/** @import { BuildRootObject, Remote } from '../../src/types.js' */
 
 /** An Llm's state: the endpoint it posts to. @typedef {{ endpoint: Remote }} LlmState */
 

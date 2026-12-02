@@ -36,10 +36,10 @@ import {
   makeBridgeHandler,
   makeClaudeAsk,
   nodeListener,
-} from '../src/llm-bridge.js';
+} from '../examples/backlog/llm-bridge.js';
 import { SYSTEM } from '../examples/backlog/planner.js';
 
-/** @import { Ask, Question } from '../src/llm-bridge.js' */
+/** @import { Ask, Question } from '../examples/backlog/llm-bridge.js' */
 
 const SECRET = 'test-secret';
 
@@ -127,7 +127,7 @@ const setUp = async (t, bridge) => {
   const endpoint = await E(E(webApps.root).makeWebApp(bridge.url)).withHeaders({
     authorization: `Bearer ${bridge.secret}`,
   });
-  const llms = await k.createVat(await kvat('llm.js'));
+  const llms = await k.createVat(await kvat('backlog/llm.js'));
   const llm = await E(llms.root).makeLlm(endpoint);
   // the planner gets the Llm, and nothing else
   const planner = await k.createVat(await kvat('backlog/planner.js'), { llm });

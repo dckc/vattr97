@@ -5,7 +5,7 @@
  * flags it runs with; a caller sends a system prompt, a prompt, and
  * optionally a JSON Schema, and gets text or JSON back. A vat reaches it
  * through a WebApp whose headers carry the bridge's secret (see
- * examples/llm.js), so it knows neither the secret, nor the provider, nor
+ * llm.js), so it knows neither the secret, nor the provider, nor
  * the model.
  *
  * Wire format:

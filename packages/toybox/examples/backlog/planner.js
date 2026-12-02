@@ -1,7 +1,7 @@
 /**
  * A backlog planner: it turns what someone asks, in words, into a plan of
  * steps on a GitHub repo's issues, which something else may carry out. It
- * holds an Llm (examples/llm.js) and nothing else: it can't reach GitHub,
+ * holds an Llm (llm.js) and nothing else: it can't reach GitHub,
  * the network, or the model's provider, so the worst a prompt can make it
  * do is propose a bad plan.
  *
