@@ -16,8 +16,8 @@ import { buildRootObject as buildLlm } from '../examples/backlog/llm.js';
 import {
   buildRootObject as buildPlanner,
   MAX_STEPS,
-  PLAN_SCHEMA,
-  SYSTEM,
+  planSchema,
+  systemFor,
 } from '../examples/backlog/planner.js';
 import { makeMemoryVatstore } from './memory-vatstore.js';
 
@@ -256,6 +256,9 @@ test('an Llm made with the wrong secret, or a bridge answering garbage, fails pl
   );
 });
 
+/** The repo's labels, as an executor would read them. */
+const LABELS = ['bug', 'finish-today', 'multiple-days'];
+
 /** @param {unknown} json a model that answers `json` to whatever it's asked */
 const planner = json => {
   const { llm, asked, vatPowers } = makeLlm(() => ({ json }));
@@ -264,30 +267,33 @@ const planner = json => {
   return { planner: p, asked };
 };
 
-test('the planner asks for a plan of fixed shape, and hands back one that fits', async () => {
+test("the planner asks for a plan of fixed shape, with the repo's labels, and hands back one that fits", async () => {
   const plan = {
-    summary: 'File the login bug and close #3.',
+    summary: 'File the login bug, and mark #3 as taking days.',
     steps: [
       { op: 'createIssue', title: 'Fix login', labels: ['bug'] },
-      { op: 'comment', issue: 3, body: 'Duplicate of the login bug.' },
-      { op: 'close', issue: 3 },
-      { op: 'label', issue: 4, add: ['p1'], remove: ['p3'] },
-      { op: 'list', state: 'open' },
+      { op: 'createIssue', title: 'Write it up', body: 'For the team.' },
+      { op: 'label', issue: 3, labels: ['multiple-days'] },
+      { op: 'list', state: 'open', labels: ['bug'] },
     ],
   };
   const { planner: p, asked } = planner(plan);
-  assert.deepEqual(await E(p).propose('file the login bug; #3 dupes it'), plan);
+  assert.deepEqual(
+    await E(p).propose('file the login bug; #3 takes days', { labels: LABELS }),
+    plan,
+  );
   assert.deepEqual(asked, [
     {
-      system: SYSTEM,
-      prompt: 'file the login bug; #3 dupes it',
-      schema: PLAN_SCHEMA,
+      system: systemFor(LABELS),
+      prompt: 'file the login bug; #3 takes days',
+      schema: planSchema(LABELS),
     },
   ]);
+  assert.match(asked[0].system, /"bug", "finish-today", "multiple-days"/);
   assert.deepEqual(
     await E(
       planner({ summary: 'Not about the backlog.', steps: [] }).planner,
-    ).propose("what's the weather?"),
+    ).propose("what's the weather?", { labels: LABELS }),
     { summary: 'Not about the backlog.', steps: [] },
   );
 });
@@ -298,17 +304,37 @@ test("the planner refuses a plan that doesn't fit, whatever the model says", asy
   for (const [bad, why] of /** @type {[unknown, RegExp][]} */ ([
     [{ steps: [] }, /summary/],
     [{ summary: 's', steps: [], extra: 1 }, /extra/],
-    [withSteps([{ op: 'deleteRepo' }]), /deleteRepo|op/],
-    [withSteps([{ op: 'close', issue: 3, repo: 'other/repo' }]), /repo/],
-    [withSteps([{ op: 'close', issue: '3' }]), /issue|number/],
-    [withSteps([{ op: 'close', issue: 0 }]), /issue|0/],
-    [withSteps([{ op: 'close', issue: 2.5 }]), /whole number/],
-    [withSteps([{ op: 'comment', issue: 3 }]), /body/],
+    [withSteps([{ op: 'deleteRepo' }]), /Must match one of/],
+    // ops the executor can't carry out are refused here already
+    [withSteps([{ op: 'close', issue: 3 }]), /Must match one of/],
+    [withSteps([{ op: 'comment', issue: 3, body: 'x' }]), /Must match one of/],
+    [
+      withSteps([{ op: 'label', issue: 3, labels: ['bug'], repo: 'o/r' }]),
+      /Must match one of/,
+    ],
+    [
+      withSteps([{ op: 'label', issue: '3', labels: ['bug'] }]),
+      /Must match one of/,
+    ],
+    [
+      withSteps([{ op: 'label', issue: 0, labels: ['bug'] }]),
+      /Must match one of/,
+    ],
+    [withSteps([{ op: 'label', issue: 2.5, labels: ['bug'] }]), /whole number/],
+    [withSteps([{ op: 'label', issue: 3, labels: [] }]), /at least one label/],
+    [
+      withSteps([{ op: 'label', issue: 3, labels: ['urgent'] }]),
+      /the repo has no label "urgent"/,
+    ],
+    [
+      withSteps([{ op: 'createIssue', title: 't', labels: ['made-up'] }]),
+      /the repo has no label "made-up"/,
+    ],
     [
       withSteps([{ op: 'createIssue', title: 't', labels: 'bug' }]),
-      /labels|array/,
+      /Must match one of/,
     ],
-    [withSteps([{ op: 'list', state: 'all' }]), /all|state/],
+    [withSteps([{ op: 'list', state: 'all' }]), /Must match one of/],
     [
       withSteps(Array(MAX_STEPS + 1).fill({ op: 'list' })),
       /Array length .* must be <= limit/,
@@ -316,9 +342,14 @@ test("the planner refuses a plan that doesn't fit, whatever the model says", asy
     ['just text', /summary|copyRecord|record/],
   ])) {
     await assert.rejects(
-      E(planner(bad).planner).propose('anything'),
+      E(planner(bad).planner).propose('anything', { labels: LABELS }),
       why,
       JSON.stringify(bad).slice(0, 80),
     );
   }
+  // and it takes the repo's labels as a record of names, nothing else
+  await assert.rejects(
+    E(planner({ summary: 's', steps: [] }).planner).propose('x', ['bug']),
+    /"propose" method of \(Planner\): arg 1: .* Must be a copyRecord/,
+  );
 });
