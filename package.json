@@ -13,6 +13,7 @@
     "format": "prettier --write .",
     "format-check": "prettier --check .",
     "test": "yarn workspaces foreach -A run test",
+    "test:mower": "yarn workspace @vattr/toybox test:mower",
     "typecheck": "tsc --noEmit && yarn workspace @vattr/toybox run typecheck"
   },
   "devDependencies": {

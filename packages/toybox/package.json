@@ -6,6 +6,7 @@
   "scripts": {
     "prepack": "node build.js",
     "test": "node build.js && node build-cloudflare.js examples/neighbor && node --import ./src/node-lockdown.js --test test/*.test.js",
+    "test:mower": "node build.js && node --import ./src/node-lockdown.js --test --test-reporter=spec --test-name-pattern=yard test/boot.test.js test/yard.test.js",
     "build": "node build.js",
     "build:cloudflare": "node build-cloudflare.js examples/neighbor",
     "lint": "eslint .",
