@@ -103,6 +103,65 @@ It reads the repo's labels, asks the model for an issue titled
 the repo's first label), and has the executor file it. With auto-add on,
 it shows up in the project too. Close it by hand: the robot can't.
 
+## Talk to it: the robot app and its proxy
+
+```
+chat app / curl ──HTTP──► proxy ──Cap'n Web──► robot app ──admin session──► toybox: planner, executor
+                     (serve-proxy.js)      (serve-app.js)
+```
+
+- **The robot app** (`serve-app.js`, `robot.js`) is the host: it starts a
+  toybox, wires the vats (`host.js`), and serves a `Robot` over Cap'n Web
+  at `http://127.0.0.1:8791/rpc`. It alone holds the bridge's secret and
+  the GitHub token. It keeps each plan by id until you approve it, in
+  memory: a restart forgets plans not yet approved.
+- **The proxy** (`serve-proxy.js`, `proxy.js`) is where chat apps talk:
+  plain HTTP and JSON on `http://127.0.0.1:8792`, passed on to the app.
+  It holds no secret of the robot's, only the app's address; it can do
+  what the `Robot` offers and nothing else.
+
+With the LLM bridge running ([llm-bridge/README.md](llm-bridge/README.md)),
+from `packages/toybox`, in two terminals:
+
+```sh
+node build.js
+LLM_BRIDGE_SECRET=... GITHUB_REPO=OWNER/REPO GITHUB_TOKEN_FILE=~/.config/vattr97/gh-token \
+  node examples/backlog/serve-app.js
+
+node examples/backlog/serve-proxy.js   # PROXY_SECRET=... to require a bearer secret
+```
+
+Then:
+
+```sh
+P=http://127.0.0.1:8792
+curl -s $P/labels
+curl -s "$P/issues?state=open&labels=bug"
+
+# plan: nothing is done yet
+curl -s $P/plan -d '{"text": "the login 500s, file it as a bug"}'
+# → { "id": "…", "summary": "…", "steps": [ … ] }
+
+# approve it, by id: now the issue is filed
+curl -s $P/approve -d '{"id": "…"}'
+# → { "id": "…", "outcomes": [ { "op": "createIssue", "number": 72, "url": "…", "labels": ["bug"] } ] }
+
+# or forget it
+curl -s $P/discard -d '{"id": "…"}'
+```
+
+| Route           | Body / query                     | Answer                   |
+| --------------- | -------------------------------- | ------------------------ |
+| `POST /plan`    | `{"text": "…"}`                  | `{ id, summary, steps }` |
+| `POST /approve` | `{"id": "…"}`                    | `{ id, outcomes }`       |
+| `POST /discard` | `{"id": "…"}`                    | `{ id }`                 |
+| `GET /issues`   | `?state=open\|closed&labels=a,b` | issues, newest first     |
+| `GET /labels`   |                                  | the repo's labels        |
+
+A plan runs once; approving it again answers 502 `approve: no plan`.
+Errors from the robot (a refused plan, GitHub's answer) come back as 502
+with `{ "error": … }`; a malformed request, 400; a wrong proxy secret, 401.
+
 ## What a host does
 
 `test/backlog.test.js` (`setUp`) is a host; in short:

@@ -43,6 +43,10 @@ import {
   nodeListener,
 } from '../examples/backlog/llm-bridge/bridge.js';
 import { systemFor } from '../examples/backlog/planner.js';
+import { wireRobot } from '../examples/backlog/host.js';
+import { Robot } from '../examples/backlog/robot.js';
+import { makeProxyHandler } from '../examples/backlog/proxy.js';
+import { newHttpBatchRpcResponse, newHttpBatchRpcSession } from 'capnweb';
 import { makeGitHub } from './fake-github.js';
 
 /** @import { Ask, Question } from '../examples/backlog/llm-bridge/bridge.js' */
@@ -155,45 +159,19 @@ const setUp = async (t, bridge, repo) => {
   t.after(box.stop);
   const k = await box.admin('backlog');
   t.after(k.close);
-
-  // the host: the only one who knows the bridge's URL and secret
-  const webApps = await k.createVat(await kvat('webapp.js'), {
-    egress: await k.makeDevice('lan'),
+  // the host, as examples/backlog/host.js wires it
+  return wireRobot({
+    kernel: k,
+    E,
+    sources: {
+      webApp: await kvat('webapp.js'),
+      llm: await kvat('backlog/llm.js'),
+      planner: await kvat('backlog/planner.js'),
+      executor: await kvat('backlog/executor.js'),
+    },
+    bridge,
+    repo,
   });
-  const endpoint = await E(E(webApps.root).makeWebApp(bridge.url)).withHeaders({
-    authorization: `Bearer ${bridge.secret}`,
-  });
-  const llms = await k.createVat(await kvat('backlog/llm.js'));
-  const llm = await E(llms.root).makeLlm(endpoint);
-  // the planner gets the Llm, and nothing else
-  const planner = await k.createVat(await kvat('backlog/planner.js'), { llm });
-  const admins = [webApps.adminNode, llms.adminNode, planner.adminNode];
-  if (!repo) return { planner, executor: undefined, admins };
-
-  // and the only one who knows the token: the executor gets two WebApps
-  // with it in their headers, one at the repo's issues, one at its labels
-  const githubApps = await k.createVat(await kvat('webapp.js'), {
-    egress: await k.makeDevice(repo.device),
-  });
-  const headers = {
-    authorization: `Bearer ${repo.token}`,
-    accept: 'application/vnd.github+json',
-    'content-type': 'application/json',
-    'user-agent': 'vattr97-backlog',
-    'x-github-api-version': '2022-11-28',
-  };
-  /** @param {string} path */
-  const at = path =>
-    E(githubApps.root).makeWebApp(
-      `${repo.api}/repos/${repo.name}/${path}`,
-      headers,
-    );
-  const executor = await k.createVat(await kvat('backlog/executor.js'), {
-    issues: await at('issues'),
-    labels: await at('labels'),
-  });
-  admins.push(githubApps.adminNode, executor.adminNode);
-  return { planner, executor, admins };
 };
 
 test('a host gives a planner an Llm and nothing else; it plans through the bridge, across restarts', async t => {
@@ -212,7 +190,7 @@ test('a host gives a planner an Llm and nothing else; it plans through the bridg
   const facts = { labels: ['bug'] };
 
   assert.deepEqual(
-    await E(planner.root).propose('the login is broken', facts),
+    await E(planner).propose('the login is broken', facts),
     answer,
   );
   assert.equal(asked.length, 1);
@@ -225,7 +203,7 @@ test('a host gives a planner an Llm and nothing else; it plans through the bridg
     summary: 'Mark #3 a bug.',
     steps: [{ op: 'label', issue: 3, labels: ['bug'] }],
   };
-  assert.deepEqual(await E(planner.root).propose('3 is a bug', facts), answer);
+  assert.deepEqual(await E(planner).propose('3 is a bug', facts), answer);
 
   // a plan that doesn't fit is refused in the planner's vat
   answer = {
@@ -233,7 +211,7 @@ test('a host gives a planner an Llm and nothing else; it plans through the bridg
     steps: [{ op: 'close', issue: 3, repo: 'someone/else' }],
   };
   await assert.rejects(
-    E(planner.root).propose('close 3', facts),
+    E(planner).propose('close 3', facts),
     /PlanChecker.*steps: \[0\]: .* Must match one of/,
   );
 });
@@ -264,9 +242,9 @@ test("a host plans with the repo's labels and has the executor carry the plan ou
 
   /** What the owner's host does with what the owner writes. @param {string} request */
   const ask = async request => {
-    const labels = await E(executor.root).labels();
-    const plan = await E(planner.root).propose(request, { labels });
-    return E(executor.root).run(plan);
+    const labels = await E(executor).labels();
+    const plan = await E(planner).propose(request, { labels });
+    return E(executor).run(plan);
   };
 
   assert.deepEqual(await ask('the login 500s; #1 takes days'), [
@@ -323,7 +301,7 @@ test("a host plans with the repo's labels and has the executor carry the plan ou
   await assert.rejects(ask('3 is urgent'), /the repo has no label "urgent"/);
   // and the executor, handed such a plan anyway, refuses it too
   await assert.rejects(
-    E(executor.root).run(answer),
+    E(executor).run(answer),
     /step 0: the repo has no label "urgent"/,
   );
   assert.equal(
@@ -331,6 +309,118 @@ test("a host plans with the repo's labels and has the executor carry the plan ou
     2,
     'only the first plan wrote anything',
   );
+});
+
+test("a chat app plans and approves through the proxy, which reaches the robot app over Cap'n Web", async t => {
+  const { serve } = await worldP;
+  const github = await localGitHub(t);
+  const bridge = await localBridge(t, async () => ({
+    json: {
+      summary: 'File the login bug.',
+      steps: [
+        { op: 'createIssue', title: 'Fix login', labels: ['bug'] },
+        { op: 'label', issue: 1, labels: ['finish-today'] },
+      ],
+    },
+  }));
+  const { planner, executor } = await setUp(t, bridge, github.repo);
+  assert.ok(executor);
+
+  // the robot app: the Robot, served over Cap'n Web
+  let n = 0;
+  const robot = new Robot({
+    E,
+    planner,
+    executor,
+    newId: () => `plan-${(n += 1)}`,
+  });
+  const app = await serve(async request =>
+    newHttpBatchRpcResponse(request, robot),
+  );
+  t.after(app.close);
+  // the proxy: plain HTTP, a new Cap'n Web session to the app per request
+  const proxy = await serve(
+    makeProxyHandler({
+      connect: () =>
+        /** @type {any} a stub of the Robot */ (
+          newHttpBatchRpcSession(app.origin)
+        ),
+      secret: 'proxy-secret',
+    }),
+  );
+  t.after(proxy.close);
+  /** @param {string} path @param {unknown} [body] @param {string} [secret] */
+  const call = async (path, body, secret = 'proxy-secret') => {
+    const res = await fetch(`${proxy.origin}${path}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { authorization: `Bearer ${secret}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+
+  assert.deepEqual((await call('/labels', undefined, 'wrong')).status, 401);
+  assert.deepEqual(await call('/labels'), {
+    status: 200,
+    body: ['bug', 'finish-today', 'multiple-days'],
+  });
+  assert.equal((await call('/plan', { text: 1 })).status, 400);
+
+  const plan = await call('/plan', { text: 'the login is broken' });
+  assert.deepEqual(plan, {
+    status: 200,
+    body: {
+      id: 'plan-1',
+      summary: 'File the login bug.',
+      steps: [
+        { op: 'createIssue', title: 'Fix login', labels: ['bug'] },
+        { op: 'label', issue: 1, labels: ['finish-today'] },
+      ],
+    },
+  });
+  assert.equal(github.issues.length, 2, 'planning files nothing');
+
+  assert.deepEqual(await call('/approve', { id: 'plan-1' }), {
+    status: 200,
+    body: {
+      id: 'plan-1',
+      outcomes: [
+        {
+          op: 'createIssue',
+          number: 3,
+          url: 'https://github.com/owner/backlog/issues/3',
+          labels: ['bug'],
+        },
+        { op: 'label', issue: 1, labels: ['bug', 'finish-today'] },
+      ],
+    },
+  });
+  // a plan runs once
+  assert.deepEqual(await call('/approve', { id: 'plan-1' }), {
+    status: 502,
+    body: { error: 'approve: no plan "plan-1"' },
+  });
+  assert.deepEqual(await call('/issues?state=open&labels=bug'), {
+    status: 200,
+    body: [
+      {
+        number: 3,
+        title: 'Fix login',
+        state: 'open',
+        labels: ['bug'],
+        url: 'https://github.com/owner/backlog/issues/3',
+      },
+    ],
+  });
+
+  // a discarded plan can't be approved
+  const second = await call('/plan', { text: 'again' });
+  assert.deepEqual(await call('/discard', { id: second.body.id }), {
+    status: 200,
+    body: { id: 'plan-2' },
+  });
+  assert.equal((await call('/approve', { id: 'plan-2' })).status, 502);
+  assert.equal(github.issues.length, 3, 'only the approved plan filed');
 });
 
 /**
@@ -370,7 +460,7 @@ test(
   async t => {
     const { planner } = await setUp(t, await liveBridge(t));
     /** @type {any} */
-    const plan = await E(planner.root).propose(
+    const plan = await E(planner).propose(
       'Open a ticket to fix the flaky login test, labeled bug, and mark #12 as taking multiple days.',
       { labels: ['bug', 'finish-today', 'multiple-days'] },
     );
@@ -399,17 +489,17 @@ test(
       device: 'fetch',
     });
     assert.ok(executor);
-    const labels = await E(executor.root).labels();
+    const labels = await E(executor).labels();
     t.diagnostic(`labels: ${labels.join(', ')}`);
     const label = process.env.GITHUB_LABEL ?? labels[0];
     /** @type {any} */
-    const plan = await E(planner.root).propose(
+    const plan = await E(planner).propose(
       `Open an issue titled "vattr97 test: the robot planned and filed this", labeled ${label}. Body: filed by the backlog robot's live test (dckc/vattr97#72); safe to close.`,
       { labels },
     );
     t.diagnostic(`plan: ${JSON.stringify(plan)}`);
     /** @type {any[]} */
-    const outcomes = await E(executor.root).run(plan);
+    const outcomes = await E(executor).run(plan);
     t.diagnostic(`outcomes: ${JSON.stringify(outcomes)}`);
     const made = outcomes.find(o => o.op === 'createIssue');
     assert.ok(made, 'it filed an issue');
