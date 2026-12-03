@@ -154,8 +154,10 @@ const setUp = async (t, bridge, repo) => {
   const { startToybox, makeDir, kvat } = await worldP;
   const dir = await makeDir('toybox-backlog-');
   t.after(dir.remove);
-  // here the lan device reaches loopback, where the bridge is
-  const box = await startToybox(dir, { config: 'test/config-local.capnp' });
+  // the robot's config: lan reaches loopback (the bridge, a fake GitHub), fetch the internet
+  const box = await startToybox(dir, {
+    config: 'examples/backlog/config.capnp',
+  });
   t.after(box.stop);
   const k = await box.admin('backlog');
   t.after(k.close);

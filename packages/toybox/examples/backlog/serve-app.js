@@ -92,8 +92,8 @@ const { startToybox } = makeToyboxes({
   WebSocket,
 });
 const dir = makeTree(fs, await mkdtemp(join(tmpdir(), 'backlog-app-')));
-// the bridge is on loopback, which only this config's LAN device reaches
-const box = await startToybox(dir, { config: 'test/config-local.capnp' });
+// its LAN device reaches loopback, where the bridge is; its fetch device, GitHub
+const box = await startToybox(dir, { config: 'examples/backlog/config.capnp' });
 const kernel = await box.admin('backlog');
 /** @param {string} path */
 const source = path => readFile(join(pkgDir, 'examples', path), 'utf8');
