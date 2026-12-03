@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# The LLM bridge (llm-bridge.js) in a container, for running it without
-# installing Claude Code: see llm-bridge.compose.yaml. It needs no packages
+# The LLM bridge (bridge.js) in a container, for running it without
+# installing Claude Code: see compose.yaml and README.md. It needs no packages
 # of toybox's, only its own two files and the claude CLI.
 ARG NODE_VERSION=24.14.1
 FROM node:${NODE_VERSION}-slim
@@ -11,7 +11,7 @@ RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
 
 WORKDIR /bridge
 RUN echo '{ "type": "module", "private": true }' > package.json
-COPY llm-bridge.js serve-llm-bridge.js ./
+COPY bridge.js serve.js ./
 
 # claude answers and does nothing else: no updates, no telemetry
 ENV DISABLE_AUTOUPDATER=1 \
@@ -19,4 +19,4 @@ ENV DISABLE_AUTOUPDATER=1 \
 USER node
 EXPOSE 8790
 # all interfaces, in here: publish the port on the host's 127.0.0.1 only
-ENTRYPOINT ["node", "serve-llm-bridge.js", "--host", "0.0.0.0", "--port", "8790"]
+ENTRYPOINT ["node", "serve.js", "--host", "0.0.0.0", "--port", "8790"]

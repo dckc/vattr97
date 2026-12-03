@@ -4,7 +4,7 @@
  * Schema, JSON that fits it.
  *
  * An Llm is made from an endpoint, a WebApp at an LLM bridge's `/ask` (see
- * llm-bridge.js), whose headers carry the bridge's secret. Whoever
+ * llm-bridge/), whose headers carry the bridge's secret. Whoever
  * makes the endpoint decides the bridge, and so the provider and the model;
  * the Llm's holder sees none of them, and can't reach the endpoint's URL,
  * headers, or any other path.

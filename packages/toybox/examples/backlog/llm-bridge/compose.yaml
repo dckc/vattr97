@@ -4,7 +4,7 @@
 #   claude setup-token                       # once, on any machine with claude
 #   export CLAUDE_CODE_OAUTH_TOKEN=...       # what it printed
 #   export LLM_BRIDGE_SECRET=$(openssl rand -base64 24)
-#   docker compose -f examples/backlog/llm-bridge.compose.yaml up --build
+#   docker compose -f examples/backlog/llm-bridge/compose.yaml up --build
 #
 # Then the live planner test asks it, from a toybox in workerd (Node 22+);
 # like the line above, from packages/toybox:
@@ -16,7 +16,7 @@ services:
   llm-bridge:
     build:
       context: .
-      dockerfile: llm-bridge.Dockerfile
+      dockerfile: Dockerfile
     image: vattr-llm-bridge
     command: ['--model', '${LLM_MODEL:-haiku}']
     ports:

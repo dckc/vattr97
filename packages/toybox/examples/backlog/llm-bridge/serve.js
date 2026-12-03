@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-/** @file Serve an LLM bridge on localhost, answered by `claude -p`; see llm-bridge.js. */
+/** @file Serve an LLM bridge on localhost, answered by `claude -p`; see bridge.js and README.md. */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { main } from './llm-bridge.js';
+import { main } from './bridge.js';
 
 // claude runs where there's nothing to read: no project, no CLAUDE.md
 const scratch = await mkdtemp(join(tmpdir(), 'llm-bridge-'));

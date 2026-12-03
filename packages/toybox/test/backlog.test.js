@@ -5,7 +5,7 @@
  * Llm, and asks for plans, across restarts. The bridge's model is scripted;
  * with LLM_LIVE=1, one more test asks `claude -p` for real, or with
  * LLM_BRIDGE_URL and LLM_BRIDGE_SECRET, a bridge already running, such as
- * llm-bridge.compose.yaml's.
+ * examples/backlog/llm-bridge/compose.yaml's.
  */
 import { spawn } from 'node:child_process';
 import {
@@ -36,10 +36,10 @@ import {
   makeBridgeHandler,
   makeClaudeAsk,
   nodeListener,
-} from '../examples/backlog/llm-bridge.js';
+} from '../examples/backlog/llm-bridge/bridge.js';
 import { SYSTEM } from '../examples/backlog/planner.js';
 
-/** @import { Ask, Question } from '../examples/backlog/llm-bridge.js' */
+/** @import { Ask, Question } from '../examples/backlog/llm-bridge/bridge.js' */
 
 const SECRET = 'test-secret';
 
@@ -177,7 +177,7 @@ test('a host gives a planner an Llm and nothing else; it plans through the bridg
 
 /**
  * The bridge a live test asks: the one at LLM_BRIDGE_URL, such as the
- * container's (llm-bridge.Dockerfile), or else one here over `claude -p`.
+ * container's (examples/backlog/llm-bridge/), or else one here over `claude -p`.
  *
  * @param {import('node:test').TestContext} t
  */
