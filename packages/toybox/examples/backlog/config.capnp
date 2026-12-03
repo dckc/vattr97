@@ -8,7 +8,9 @@ const config :Workerd.Config = (
   services = [
     (name = "main", worker = Toybox.supervisor),
     (name = "nowhere", network = (allow = [])),
-    (name = "internet", network = (allow = ["public"])),
+    # TLS, trusting the CAs browsers do: without tlsOptions, workerd can't
+    # fetch https:// ("this HttpClient doesn't support HTTPS")
+    (name = "internet", network = (allow = ["public"], tlsOptions = (trustBrowserCas = true))),
     (name = "lan", network = (allow = ["local"])),
     (name = "state", disk = (path = "state", writable = true)),
     (name = "nix-store", disk = (path = "/nix/store", allowDotfiles = true)),
