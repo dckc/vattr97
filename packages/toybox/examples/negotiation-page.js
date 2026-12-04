@@ -99,7 +99,11 @@ export const buildRootObject = ({ E, Far }, { seat, give, get }) => {
   const movesFor = (side, state) => {
     const put = (/** @type {string} */ label) =>
       `<form><input type="hidden" name="move" value="put"><input type="number" name="amount" min="1" value="10" aria-label="amount"> <button>${label}</button></form>`;
-    const btn = (/** @type {string} */ m, /** @type {string} */ label, cls = '') =>
+    const btn = (
+      /** @type {string} */ m,
+      /** @type {string} */ label,
+      cls = '',
+    ) =>
       `<form><input type="hidden" name="move" value="${m}"><button class="${cls}">${label}</button></form>`;
     if (side === 'left') {
       if (state === 'A' || state === 'B') return put('bid money');
@@ -145,7 +149,8 @@ export const buildRootObject = ({ E, Far }, { seat, give, get }) => {
         E(get).getBalance(),
       ]);
       const what = STATES.find(([l]) => l === state)?.[1] ?? '';
-      const who = side === 'left' ? 'Alice: money for stock' : 'Bob: stock for money';
+      const who =
+        side === 'left' ? 'Alice: money for stock' : 'Bob: stock for money';
       const body = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>negotiation game</title><style>${STYLE}</style></head><body>
@@ -161,7 +166,11 @@ ${note}
 <div class="moves">${movesFor(side, state)} <form><button class="undo">reload</button></form></div>
 <p class="purses">In hand: ${mine} to give; ${won} won.</p>
 </body></html>`;
-      return { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body };
+      return {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+        body,
+      };
     },
   });
 };

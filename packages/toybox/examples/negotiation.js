@@ -51,7 +51,8 @@ export const buildRootObject = ({ E, Far, zone }) => {
   const place = async (state, square, payment) => {
     if (state.phase !== 'open') throw Error('the deal is struck');
     if (state.moving) throw Error('another move is under way');
-    if (state[square] !== null) throw Error(`${square} is already on the board`);
+    if (state[square] !== null)
+      throw Error(`${square} is already on the board`);
     state.moving = true;
     try {
       const purse = square === 'money' ? state.moneyPurse : state.stockPurse;
@@ -115,7 +116,8 @@ export const buildRootObject = ({ E, Far, zone }) => {
         },
         /** Once Bob accepts, take the stock: the game is over. */
         claim() {
-          if (this.state.phase !== 'accepted') throw Error('Bob has not accepted');
+          if (this.state.phase !== 'accepted')
+            throw Error('Bob has not accepted');
           this.state.phase = 'done';
           return take(this.state, 'stock');
         },
