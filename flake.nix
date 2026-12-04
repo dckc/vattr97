@@ -1,5 +1,5 @@
 {
-  description = "vattr97: toybox, a kernel for vats whose code is installed at runtime, on workerd";
+  description = "value-games: toybox, a kernel for vats whose code is installed at runtime, on workerd";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
