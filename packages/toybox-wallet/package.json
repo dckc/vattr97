@@ -1,0 +1,16 @@
+{
+  "name": "@vattr/toybox-wallet",
+  "version": "0.0.0",
+  "private": true,
+  "description": "the toybox wallet, deployed as a Cloudflare Worker of its own",
+  "type": "module",
+  "scripts": {
+    "build": "node ../toybox/build-cloudflare.js --out dist ../toybox/examples/wallet ../toybox/examples",
+    "deploy": "yarn build && wrangler deploy",
+    "reset": "scripts/reset.sh"
+  },
+  "devDependencies": {
+    "@vattr/toybox": "workspace:^",
+    "wrangler": "4.149.0"
+  }
+}
