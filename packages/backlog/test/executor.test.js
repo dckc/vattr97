@@ -3,17 +3,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { E, Far } from '@endo/far';
 import { M } from '@endo/patterns';
-import { makeLiveslots } from '../src/vat/liveslots.js';
-import { makeFetchDevice } from '../src/devices/fetch.js';
-import { buildRootObject as buildWebApp } from '../examples/webapp.js';
-import {
-  buildRootObject as buildExecutor,
-  MAX_LISTED,
-} from '../examples/backlog/executor.js';
-import { makeMemoryVatstore } from './memory-vatstore.js';
+import { makeLiveslots } from '@vattr/toybox/src/vat/liveslots.js';
+import { makeFetchDevice } from '@vattr/toybox/src/devices/fetch.js';
+import { buildRootObject as buildWebApp } from '@vattr/toybox/examples/webapp.js';
+import { buildRootObject as buildExecutor, MAX_LISTED } from '../executor.js';
+import { makeMemoryVatstore } from '@vattr/toybox/test/memory-vatstore.js';
 import { makeGitHub } from './fake-github.js';
 
-/** @import { SqlDatabase } from '../src/types.js' */
+/** @import { SqlDatabase } from '@vattr/toybox/src/types.js' */
 
 const TOKEN = 'github_pat_test';
 const REPO = 'https://api.github.com/repos/owner/backlog';

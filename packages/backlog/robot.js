@@ -15,7 +15,7 @@
  */
 import { RpcTarget } from 'capnweb';
 
-/** @import { Remote } from '../../src/types.js' */
+/** @import { Remote } from '@vattr/toybox/src/types.js' */
 /** @import { Plan } from './planner.js' */
 
 /** The most plans it keeps waiting for approval; the oldest goes first. */

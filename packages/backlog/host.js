@@ -12,7 +12,7 @@
  * test/backlog.test.js and serve-app.js both wire the robot with it.
  */
 
-/** @import { Remote } from '../../src/types.js' */
+/** @import { Remote } from '@vattr/toybox/src/types.js' */
 
 /**
  * Where the bridge is, and the secret it wants.

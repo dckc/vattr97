@@ -6,19 +6,20 @@ import { join } from 'node:path';
  * (a file with a shebang), whose main takes its I/O as default arguments.
  * The other modules take what they use as parameters.
  */
-const edge = [
-  'packages/toybox/test/**/*.test.js',
-  ...readdirSync('packages/toybox', { recursive: true })
+const confined = ['packages/toybox', 'packages/backlog'];
+const edge = confined.flatMap(pkg => [
+  `${pkg}/test/**/*.test.js`,
+  ...readdirSync(pkg, { recursive: true })
     .map(String)
     .filter(
       f =>
         f.endsWith('.js') &&
         !f.startsWith('node_modules') &&
         !f.startsWith('dist') &&
-        readFileSync(join('packages/toybox', f), 'utf8').startsWith('#!'),
+        readFileSync(join(pkg, f), 'utf8').startsWith('#!'),
     )
-    .map(f => `packages/toybox/${f}`),
-];
+    .map(f => `${pkg}/${f}`),
+]);
 
 export default [
   {
@@ -38,7 +39,7 @@ export default [
   {
     // toybox's kernel, vats, and test helpers take clocks, randomness, and
     // I/O only as powers they're given; see edge for where they start
-    files: ['packages/toybox/**/*.js'],
+    files: confined.map(pkg => `${pkg}/**/*.js`),
     ignores: edge,
     rules: {
       'no-restricted-properties': [
@@ -74,7 +75,7 @@ export default [
     // I/O modules are imported only where authority starts (see edge).
     // Every other module, test helpers included, takes what it uses as a
     // parameter.
-    files: ['packages/toybox/**/*.js'],
+    files: confined.map(pkg => `${pkg}/**/*.js`),
     ignores: edge,
     rules: {
       'no-restricted-imports': [

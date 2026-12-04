@@ -10,7 +10,7 @@
  * headers, or any other path.
  */
 
-/** @import { BuildRootObject, Remote } from '../../src/types.js' */
+/** @import { BuildRootObject, Remote } from '@vattr/toybox/src/types.js' */
 
 /** An Llm's state: the endpoint it posts to. @typedef {{ endpoint: Remote }} LlmState */
 

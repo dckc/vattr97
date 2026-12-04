@@ -4,7 +4,7 @@
  * the planner and executor wired as host.js does, and the Robot
  * (robot.js) served over Cap'n Web (HTTP batch) at
  * http://127.0.0.1:$PORT/rpc, for the proxy (serve-proxy.js). Run
- * `node build.js` first; see README.md.
+ * `yarn workspace @vattr/toybox run build` first; see README.md.
  *
  * Its environment holds every secret:
  *
@@ -35,14 +35,14 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import workerdPackage from 'workerd';
 import WebSocket from 'ws';
-import '../../src/node-lockdown.js';
+import '@vattr/toybox/src/node-lockdown.js';
 
 // after lockdown: these run under SES
 const { E } = await import('@endo/far');
 const { newHttpBatchRpcResponse } = await import('capnweb');
-const { makeTree } = await import('../../src/dir-tree.js');
-const { makeToyboxes } = await import('../../src/toyboxes.js');
-const { makeWorkerd } = await import('../../src/workerd-process.js');
+const { makeTree } = await import('@vattr/toybox/src/dir-tree.js');
+const { makeToyboxes } = await import('@vattr/toybox/src/toyboxes.js');
+const { makeWorkerd } = await import('@vattr/toybox/src/workerd-process.js');
 const { nodeListener } = await import('./llm-bridge/bridge.js');
 const { wireRobot } = await import('./host.js');
 const { Robot } = await import('./robot.js');
@@ -74,7 +74,12 @@ const repo = {
 const port = Number(env.PORT ?? '8791');
 
 const fs = { chmod, cp, mkdir, readFile, rm, symlink, writeFile };
-const pkgDir = fileURLToPath(new URL('../..', import.meta.url));
+// toybox's package: webapp.js, and (through its config) its build
+const pkgDir = fileURLToPath(
+  new URL('.', import.meta.resolve('@vattr/toybox/package.json')),
+);
+// this package: the robot's vats, and its config
+const here = fileURLToPath(new URL('.', import.meta.url));
 const { freePort, startWorkerd } = makeWorkerd({
   workerd: workerdPackage.default,
   spawn,
@@ -87,24 +92,27 @@ const { freePort, startWorkerd } = makeWorkerd({
 const { startToybox } = makeToyboxes({
   startWorkerd,
   freePort,
-  pkg: makeTree(fs, pkgDir),
+  // workerd runs this package's config, which imports toybox's
+  pkg: makeTree(fs, here),
   fetch,
   WebSocket,
 });
 const dir = makeTree(fs, await mkdtemp(join(tmpdir(), 'backlog-app-')));
 // its LAN device reaches loopback, where the bridge is; its fetch device, GitHub
-const box = await startToybox(dir, { config: 'examples/backlog/config.capnp' });
+const box = await startToybox(dir, {
+  config: 'config.capnp',
+});
 const kernel = await box.admin('backlog');
 /** @param {string} path */
-const source = path => readFile(join(pkgDir, 'examples', path), 'utf8');
+const source = path => readFile(path, 'utf8');
 const { planner, executor } = await wireRobot({
   kernel,
   E,
   sources: {
-    webApp: await source('webapp.js'),
-    llm: await source('backlog/llm.js'),
-    planner: await source('backlog/planner.js'),
-    executor: await source('backlog/executor.js'),
+    webApp: await source(join(pkgDir, 'examples', 'webapp.js')),
+    llm: await source(join(here, 'llm.js')),
+    planner: await source(join(here, 'planner.js')),
+    executor: await source(join(here, 'executor.js')),
   },
   bridge,
   repo,

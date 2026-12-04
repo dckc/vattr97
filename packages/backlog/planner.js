@@ -11,7 +11,7 @@
  * checked against the same shape, as a pattern, before anyone gets it.
  */
 
-/** @import { BuildRootObject, Remote } from '../../src/types.js' */
+/** @import { BuildRootObject, Remote } from '@vattr/toybox/src/types.js' */
 /** @import { CopyRecord } from '@endo/pass-style' */
 /** @import { Pattern } from '@endo/patterns' */
 

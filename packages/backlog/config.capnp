@@ -2,7 +2,7 @@
 # kernel's fetch device reaches the public internet, where GitHub is, and
 # its LAN device reaches loopback only, where the LLM bridge is.
 using Workerd = import "/workerd/workerd.capnp";
-using Toybox = import "../../config.capnp";
+using Toybox = import "../toybox/config.capnp";
 
 const config :Workerd.Config = (
   services = [

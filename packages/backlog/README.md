@@ -74,16 +74,19 @@ curl -s -H "Authorization: Bearer $T" https://api.github.com/repos/OWNER/REPO/la
 
 ## Run it
 
-From `packages/toybox`, with Node 22 or newer:
+From `packages/backlog`, with Node 22 or newer:
 
 ```sh
-node build.js   # once, and after changes to src/
+yarn test   # builds toybox, then runs every test below
+
+yarn workspace @vattr/toybox run build   # once, and after changes to toybox's src/
+T='node --import @vattr/toybox/src/node-lockdown.js --test'
 
 # in one process: the bridge, the Llm, the planner, the executor
-node --import ./src/node-lockdown.js --test test/llm.test.js test/executor.test.js
+$T test/llm.test.js test/executor.test.js
 
 # in workerd, a host wiring it all, with a scripted model and a fake GitHub
-node --import ./src/node-lockdown.js --test test/backlog.test.js
+$T test/backlog.test.js
 ```
 
 Against a real model: add `LLM_LIVE=1` to use `claude` on this machine,
@@ -95,7 +98,7 @@ Against your real repo too, which **files a real issue** there:
 ```sh
 LLM_LIVE=1 GITHUB_REPO=OWNER/REPO GITHUB_TOKEN_FILE=~/.config/vattr97/gh-token \
   GITHUB_LABEL=multiple-days \
-  node --import ./src/node-lockdown.js --test --test-name-pattern 'files a labeled issue' test/backlog.test.js
+  $T --test-name-pattern 'files a labeled issue' test/backlog.test.js
 ```
 
 It reads the repo's labels, asks the model for an issue titled
@@ -121,14 +124,14 @@ chat app / curl ──HTTP──► proxy ──Cap'n Web──► robot app ─
   what the `Robot` offers and nothing else.
 
 With the LLM bridge running ([llm-bridge/README.md](llm-bridge/README.md)),
-from `packages/toybox`, in two terminals:
+from `packages/backlog`, in two terminals:
 
 ```sh
-node build.js
+yarn workspace @vattr/toybox run build
 LLM_BRIDGE_SECRET=... GITHUB_REPO=OWNER/REPO GITHUB_TOKEN_FILE=~/.config/vattr97/gh-token \
-  node examples/backlog/serve-app.js
+  node serve-app.js
 
-node examples/backlog/serve-proxy.js   # PROXY_SECRET=... to require a bearer secret
+node serve-proxy.js   # PROXY_SECRET=... to require a bearer secret
 ```
 
 Then:

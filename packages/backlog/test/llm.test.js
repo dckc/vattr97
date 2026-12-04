@@ -3,26 +3,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { E, Far } from '@endo/far';
 import { M } from '@endo/patterns';
-import { makeLiveslots } from '../src/vat/liveslots.js';
-import { makeFetchDevice } from '../src/devices/fetch.js';
+import { makeLiveslots } from '@vattr/toybox/src/vat/liveslots.js';
+import { makeFetchDevice } from '@vattr/toybox/src/devices/fetch.js';
 import {
   claudeArgs,
   makeBridgeHandler,
   makeClaudeAsk,
   parseClaudeOutput,
-} from '../examples/backlog/llm-bridge/bridge.js';
-import { buildRootObject as buildWebApp } from '../examples/webapp.js';
-import { buildRootObject as buildLlm } from '../examples/backlog/llm.js';
+} from '../llm-bridge/bridge.js';
+import { buildRootObject as buildWebApp } from '@vattr/toybox/examples/webapp.js';
+import { buildRootObject as buildLlm } from '../llm.js';
 import {
   buildRootObject as buildPlanner,
   MAX_STEPS,
   planSchema,
   systemFor,
-} from '../examples/backlog/planner.js';
-import { makeMemoryVatstore } from './memory-vatstore.js';
+} from '../planner.js';
+import { makeMemoryVatstore } from '@vattr/toybox/test/memory-vatstore.js';
 
-/** @import { Remote, SqlDatabase } from '../src/types.js' */
-/** @import { Answer, Question } from '../examples/backlog/llm-bridge/bridge.js' */
+/** @import { Remote, SqlDatabase } from '@vattr/toybox/src/types.js' */
+/** @import { Answer, Question } from '../llm-bridge/bridge.js' */
 
 const SECRET = 's3cret';
 const BRIDGE = 'http://bridge.example/ask';

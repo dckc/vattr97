@@ -8,7 +8,7 @@
  *
  * Live, with a real model: LLM_LIVE=1 asks `claude -p` here, or
  * LLM_BRIDGE_URL and LLM_BRIDGE_SECRET ask a bridge already running, such
- * as examples/backlog/llm-bridge/compose.yaml's. With a real repo too:
+ * as llm-bridge/compose.yaml's. With a real repo too:
  * GITHUB_REPO=owner/repo and GITHUB_TOKEN_FILE (a token that can read and
  * write its issues) file a real issue there.
  */
@@ -34,22 +34,22 @@ import assert from 'node:assert/strict';
 import { E } from '@endo/far';
 import workerdPackage from 'workerd';
 import WebSocket from 'ws';
-import { makeTree } from '../src/dir-tree.js';
-import { makeToyboxes } from '../src/toyboxes.js';
-import { makeWorkerd } from '../src/workerd-process.js';
+import { makeTree } from '@vattr/toybox/src/dir-tree.js';
+import { makeToyboxes } from '@vattr/toybox/src/toyboxes.js';
+import { makeWorkerd } from '@vattr/toybox/src/workerd-process.js';
 import {
   makeBridgeHandler,
   makeClaudeAsk,
   nodeListener,
-} from '../examples/backlog/llm-bridge/bridge.js';
-import { systemFor } from '../examples/backlog/planner.js';
-import { wireRobot } from '../examples/backlog/host.js';
-import { Robot } from '../examples/backlog/robot.js';
-import { makeProxyHandler } from '../examples/backlog/proxy.js';
+} from '../llm-bridge/bridge.js';
+import { systemFor } from '../planner.js';
+import { wireRobot } from '../host.js';
+import { Robot } from '../robot.js';
+import { makeProxyHandler } from '../proxy.js';
 import { newHttpBatchRpcResponse, newHttpBatchRpcSession } from 'capnweb';
 import { makeGitHub } from './fake-github.js';
 
-/** @import { Ask, Question } from '../examples/backlog/llm-bridge/bridge.js' */
+/** @import { Ask, Question } from '../llm-bridge/bridge.js' */
 
 const SECRET = 'test-secret';
 const TOKEN = 'github_pat_test';
@@ -68,11 +68,20 @@ const worldP = (async () => {
       : undefined,
   });
   const fs = { chmod, cp, mkdir, readFile, rm, symlink, writeFile };
-  const pkg = makeTree(fs, fileURLToPath(new URL('..', import.meta.url)));
+  // toybox's package: webapp.js, and (through its config) its build
+  const pkg = makeTree(
+    fs,
+    fileURLToPath(
+      new URL('.', import.meta.resolve('@vattr/toybox/package.json')),
+    ),
+  );
+  // this package: the robot's vats, and its config
+  const own = makeTree(fs, fileURLToPath(new URL('..', import.meta.url)));
   const { startToybox } = makeToyboxes({
     startWorkerd,
     freePort,
-    pkg,
+    // workerd runs this package's config, which imports toybox's
+    pkg: own,
     fetch,
     WebSocket,
   });
@@ -94,8 +103,12 @@ const worldP = (async () => {
     /** A new directory of its own, for a test. @param {string} prefix */
     makeDir: async prefix =>
       makeTree(fs, await mkdtemp(join(tmpdir(), prefix))),
-    /** The source of the vat `name`, in examples/. @param {string} name */
-    kvat: (/** @type {string} */ name) => pkg.readText(`examples/${name}`),
+    /** The source of toybox's vat `name`, in its examples/. @param {string} name */
+    toyboxSource: (/** @type {string} */ name) =>
+      pkg.readText(`examples/${name}`),
+    /** The source of this package's vat `name`. @param {string} name */
+    kvat: (/** @type {string} */ name) => own.readText(name),
+    config: 'config.capnp',
     serve,
   };
 })();
@@ -151,25 +164,23 @@ const localGitHub = async t => {
  * @param {Repo} [repo]
  */
 const setUp = async (t, bridge, repo) => {
-  const { startToybox, makeDir, kvat } = await worldP;
+  const { startToybox, makeDir, kvat, toyboxSource, config } = await worldP;
   const dir = await makeDir('toybox-backlog-');
   t.after(dir.remove);
   // the robot's config: lan reaches loopback (the bridge, a fake GitHub), fetch the internet
-  const box = await startToybox(dir, {
-    config: 'examples/backlog/config.capnp',
-  });
+  const box = await startToybox(dir, { config });
   t.after(box.stop);
   const k = await box.admin('backlog');
   t.after(k.close);
-  // the host, as examples/backlog/host.js wires it
+  // the host, as host.js wires it
   return wireRobot({
     kernel: k,
     E,
     sources: {
-      webApp: await kvat('webapp.js'),
-      llm: await kvat('backlog/llm.js'),
-      planner: await kvat('backlog/planner.js'),
-      executor: await kvat('backlog/executor.js'),
+      webApp: await toyboxSource('webapp.js'),
+      llm: await kvat('llm.js'),
+      planner: await kvat('planner.js'),
+      executor: await kvat('executor.js'),
     },
     bridge,
     repo,
@@ -427,7 +438,7 @@ test("a chat app plans and approves through the proxy, which reaches the robot a
 
 /**
  * The bridge a live test asks: the one at LLM_BRIDGE_URL, such as the
- * container's (examples/backlog/llm-bridge/), or else one here over `claude -p`.
+ * container's (llm-bridge/), or else one here over `claude -p`.
  *
  * @param {import('node:test').TestContext} t
  */

@@ -36,12 +36,12 @@ runs on your subscription.
 
 ## Run it with Docker
 
-From `packages/toybox`:
+From `packages/backlog`:
 
 ```sh
 export CLAUDE_CODE_OAUTH_TOKEN=...                  # from claude setup-token
 export LLM_BRIDGE_SECRET=$(openssl rand -base64 24)
-docker compose -f examples/backlog/llm-bridge/compose.yaml up --build
+docker compose -f llm-bridge/compose.yaml up --build
 ```
 
 It serves `http://127.0.0.1:8790/ask`, and refuses to start without both
@@ -50,16 +50,16 @@ variables. The model is Haiku unless you set `LLM_MODEL` (`sonnet`,
 machine only, its filesystem is read-only, and it has no Linux
 capabilities.
 
-Stop it with Ctrl-C, or `docker compose -f examples/backlog/llm-bridge/compose.yaml down`.
+Stop it with Ctrl-C, or `docker compose -f llm-bridge/compose.yaml down`.
 
 ## Run it without Docker
 
-From `packages/toybox`, with `claude` on your `PATH`:
+From `packages/backlog`, with `claude` on your `PATH`:
 
 ```sh
 export CLAUDE_CODE_OAUTH_TOKEN=...   # or skip it: claude uses your login
 export LLM_BRIDGE_SECRET=...         # or skip it: the bridge prints a new one
-node examples/backlog/llm-bridge/serve.js --port 8790 --model haiku
+node llm-bridge/serve.js --port 8790 --model haiku
 ```
 
 | Option / variable   | Default      | Meaning                                |
@@ -101,12 +101,12 @@ curl -s http://127.0.0.1:8790/ask \
 
 The live planner test starts a toybox in workerd, makes the WebApp, Llm
 and planner vats as a host would, and asks the bridge for a plan. With the
-bridge running, from `packages/toybox` (Node 22+):
+bridge running, from `packages/backlog` (Node 22+):
 
 ```sh
-node build.js
+yarn workspace @vattr/toybox run build
 LLM_BRIDGE_URL=http://127.0.0.1:8790/ask LLM_BRIDGE_SECRET=$LLM_BRIDGE_SECRET \
-  node --import ./src/node-lockdown.js --test test/backlog.test.js
+  node --import @vattr/toybox/src/node-lockdown.js --test test/backlog.test.js
 ```
 
 Without `LLM_BRIDGE_URL`, `LLM_LIVE=1` runs the same test against
@@ -121,14 +121,14 @@ const webApps = await k.createVat(webAppSource, { egress: lanDevice });
 const endpoint = await E(E(webApps.root).makeWebApp(bridgeUrl)).withHeaders({
   authorization: `Bearer ${secret}`,
 });
-const llms = await k.createVat(llmSource); // examples/backlog/llm.js
+const llms = await k.createVat(llmSource); // ../llm.js
 const llm = await E(llms.root).makeLlm(endpoint);
 const planner = await k.createVat(plannerSource, { llm }); // ../planner.js
 ```
 
 A vat reaches the bridge through toybox's `lan` device. The default
-`config.capnp` keeps that device off loopback; the tests start workerd
-with `test/config-local.capnp`, which allows it.
+`config.capnp` keeps that device off loopback; the robot starts workerd
+with its own `config.capnp` (in `packages/backlog`), which allows it.
 
 ## When it doesn't work
 

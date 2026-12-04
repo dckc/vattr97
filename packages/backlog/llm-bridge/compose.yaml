@@ -4,14 +4,14 @@
 #   claude setup-token                       # once, on any machine with claude
 #   export CLAUDE_CODE_OAUTH_TOKEN=...       # what it printed
 #   export LLM_BRIDGE_SECRET=$(openssl rand -base64 24)
-#   docker compose -f examples/backlog/llm-bridge/compose.yaml up --build
+#   docker compose -f llm-bridge/compose.yaml up --build
 #
 # Then the live planner test asks it, from a toybox in workerd (Node 22+);
-# like the line above, from packages/toybox:
+# like the line above, from packages/backlog:
 #
-#   node build.js
+#   yarn workspace @vattr/toybox run build
 #   LLM_BRIDGE_URL=http://127.0.0.1:8790/ask \
-#     node --import ./src/node-lockdown.js --test test/backlog.test.js
+#     node --import @vattr/toybox/src/node-lockdown.js --test test/backlog.test.js
 services:
   llm-bridge:
     build:
