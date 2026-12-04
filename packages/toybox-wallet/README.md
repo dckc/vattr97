@@ -40,3 +40,13 @@ Figure 3.4 of Miller and Stiegler's [The Digital Path](http://papers.agoric.com/
 7. Show someone else the `board`: they can look, but it has no moves.
 
 The seats are rights like any other: Alice could hand hers to Fred, as in the paper's Figure 3.7.
+
+### 3. A page for each player, also defined by the agent
+
+Calls on a names table are no way to play a board game. The agent proposes a UI too: [examples/negotiation-page.js](../toybox/examples/negotiation-page.js), a page with the board and the moves its player may make, and no script.
+
+1. As the guest, paste it into Define with slots `{"seat": {"label": "a seat"}, "give": {"label": "purse to give from"}, "get": {"label": "purse to win into"}}`.
+2. As host, make each player's purses: `stock.issuer` `makeEmptyPurse` as `bob-stock`, `bucks.issuer` `makeEmptyPurse` as `bob-bucks`; `bob-stock` `deposit` `[{"@name":"knight"}]`. Likewise `alice-bucks` (deposit `gold`) and `alice-stock`.
+3. Endow the proposal with `{"seat": "bob", "give": "bob-stock", "get": "bob-bucks"}` as `bob-page`; endow it again with Alice's as `alice-page`. One definition, two vats.
+4. "Name to serve" `bob-page`, and `alice-page`: each gives a `/page#page=…` link. Give each player theirs. The page reaches only that seat and those two purses; it is served sandboxed, so it can't reach the wallet.
+5. Play from the pages: offer, bid, take back, accept, claim. The track of states A–F shows where the game stands.

@@ -119,6 +119,9 @@ export const buildRootObject = ({ E, Far, zone }) => {
           this.state.phase = 'done';
           return take(this.state, 'stock');
         },
+        side() {
+          return 'left';
+        },
         look() {
           return this.facets.board.look();
         },
@@ -142,6 +145,9 @@ export const buildRootObject = ({ E, Far, zone }) => {
             throw Error('accept needs both pieces on the board (state D)');
           this.state.phase = 'accepted';
           return take(this.state, 'money');
+        },
+        side() {
+          return 'right';
         },
         look() {
           return this.facets.board.look();
