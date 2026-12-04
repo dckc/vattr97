@@ -1372,6 +1372,24 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@vattr/backlog@workspace:packages/backlog":
+  version: 0.0.0-use.local
+  resolution: "@vattr/backlog@workspace:packages/backlog"
+  dependencies:
+    "@cloudflare/workers-types": "npm:5.20261006.1"
+    "@endo/far": "npm:^1.1.14"
+    "@endo/pass-style": "npm:1.8.2"
+    "@endo/patterns": "npm:^1.9.1"
+    "@types/node": "npm:22"
+    "@types/ws": "npm:8"
+    "@vattr/toybox": "workspace:^"
+    capnweb: "npm:0.12.0"
+    typescript: "npm:^5.5.0"
+    workerd: "npm:1.20261006.1"
+    ws: "npm:8.22.0"
+  languageName: unknown
+  linkType: soft
+
 "@vattr/ertp-books@workspace:packages/ertp-books":
   version: 0.0.0-use.local
   resolution: "@vattr/ertp-books@workspace:packages/ertp-books"
@@ -1389,7 +1407,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@vattr/toybox@workspace:packages/toybox":
+"@vattr/toybox@workspace:^, @vattr/toybox@workspace:packages/toybox":
   version: 0.0.0-use.local
   resolution: "@vattr/toybox@workspace:packages/toybox"
   dependencies:

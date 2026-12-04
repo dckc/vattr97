@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "checkJs": true,
+    "lib": ["es2024"],
+    "types": ["@cloudflare/workers-types", "node"]
+  },
+  "include": [
+    "*.js",
+    "llm-bridge/*.js",
+    "test/**/*.js",
+    "../toybox/src/**/*.d.ts",
+    "../toybox/test/workerd-package.d.ts",
+    "../../globals.d.ts"
+  ],
+  "exclude": ["node_modules"]
+}

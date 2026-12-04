@@ -1,0 +1,31 @@
+{
+  "name": "@vattr/backlog",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "a robot that manages a GitHub backlog from toybox: an LLM plans, a confined executor files and labels issues",
+  "scripts": {
+    "test": "yarn workspace @vattr/toybox run build && node --import @vattr/toybox/src/node-lockdown.js --test test/*.test.js",
+    "lint": "eslint .",
+    "lint-fix": "eslint . --fix",
+    "typecheck": "tsc -p . --noEmit",
+    "app": "node serve-app.js",
+    "proxy": "node serve-proxy.js",
+    "llm-bridge": "node llm-bridge/serve.js"
+  },
+  "dependencies": {
+    "@endo/far": "^1.1.14",
+    "@endo/pass-style": "1.8.2",
+    "@endo/patterns": "^1.9.1",
+    "@vattr/toybox": "workspace:^",
+    "capnweb": "0.12.0",
+    "workerd": "1.20261006.1",
+    "ws": "8.22.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261006.1",
+    "@types/node": "22",
+    "@types/ws": "8",
+    "typescript": "^5.5.0"
+  }
+}

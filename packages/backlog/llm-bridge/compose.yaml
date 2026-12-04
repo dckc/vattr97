@@ -1,0 +1,33 @@
+# The LLM bridge on http://127.0.0.1:8790/ask, answered by your Claude
+# subscription:
+#
+#   claude setup-token                       # once, on any machine with claude
+#   export CLAUDE_CODE_OAUTH_TOKEN=...       # what it printed
+#   export LLM_BRIDGE_SECRET=$(openssl rand -base64 24)
+#   docker compose -f llm-bridge/compose.yaml up --build
+#
+# Then the live planner test asks it, from a toybox in workerd (Node 22+);
+# like the line above, from packages/backlog:
+#
+#   yarn workspace @vattr/toybox run build
+#   LLM_BRIDGE_URL=http://127.0.0.1:8790/ask \
+#     node --import @vattr/toybox/src/node-lockdown.js --test test/backlog.test.js
+services:
+  llm-bridge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: vattr-llm-bridge
+    command: ['--model', '${LLM_MODEL:-haiku}']
+    ports:
+      - '127.0.0.1:8790:8790'
+    environment:
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?run `claude setup-token` and export what it prints}
+      LLM_BRIDGE_SECRET: ${LLM_BRIDGE_SECRET:?export a secret for callers to show}
+    init: true
+    read_only: true
+    tmpfs:
+      - /home/node
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
