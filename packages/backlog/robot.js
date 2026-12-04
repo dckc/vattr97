@@ -13,6 +13,7 @@
  * Plans live in this process, so a restart forgets the ones not yet
  * approved.
  */
+import { E } from '@endo/far';
 import { RpcTarget, newHttpBatchRpcResponse } from 'capnweb';
 
 /** @import { Remote } from '@vattr/toybox/src/types.js' */
@@ -44,7 +45,6 @@ export const makeAppHandler = ({ robot, secret }) => {
 };
 
 export class Robot extends RpcTarget {
-  #E;
   #planner;
   #executor;
   #newId;
@@ -53,14 +53,12 @@ export class Robot extends RpcTarget {
 
   /**
    * @param {object} powers
-   * @param {(target: any) => any} powers.E
    * @param {Remote} powers.planner
    * @param {Remote} powers.executor
    * @param {() => string} powers.newId a fresh, unguessable id
    */
-  constructor({ E, planner, executor, newId }) {
+  constructor({ planner, executor, newId }) {
     super();
-    this.#E = E;
     this.#planner = planner;
     this.#executor = executor;
     this.#newId = newId;
@@ -68,7 +66,7 @@ export class Robot extends RpcTarget {
 
   /** The repo's labels. @returns {Promise<string[]>} */
   async labels() {
-    return [...(await this.#E(this.#executor).labels())];
+    return E(this.#executor).labels();
   }
 
   /**
@@ -77,7 +75,7 @@ export class Robot extends RpcTarget {
    * @param {{ state?: 'open' | 'closed', labels?: string[] }} [query]
    */
   async issues(query = {}) {
-    return structuredClone(await this.#E(this.#executor).list(query));
+    return E(this.#executor).list(query);
   }
 
   /**
@@ -89,16 +87,14 @@ export class Robot extends RpcTarget {
   async propose(text) {
     if (typeof text !== 'string' || !text.trim())
       throw Error('propose: say what you want, as text');
-    const labels = await this.#E(this.#executor).labels();
+    const labels = await E(this.#executor).labels();
     /** @type {Plan} */
-    const plan = await this.#E(this.#planner).propose(text, {
-      labels: [...labels],
-    });
+    const plan = await E(this.#planner).propose(text, { labels });
     const id = this.#newId();
     this.#pending.set(id, plan);
     while (this.#pending.size > MAX_PENDING)
       this.#pending.delete(this.#pending.keys().next().value ?? '');
-    return { id, ...structuredClone(plan) };
+    return { id, ...plan };
   }
 
   /**
@@ -111,8 +107,8 @@ export class Robot extends RpcTarget {
     if (!plan) throw Error(`approve: no plan ${JSON.stringify(id)}`);
     // forgotten first, so it can't run twice
     this.#pending.delete(id);
-    const outcomes = await this.#E(this.#executor).run(plan);
-    return { id, outcomes: structuredClone(outcomes) };
+    const outcomes = await E(this.#executor).run(plan);
+    return { id, outcomes };
   }
 
   /** Forget the plan kept under `id`. @param {string} id */

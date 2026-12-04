@@ -39,7 +39,6 @@ import WebSocket from 'ws';
 import '@vattr/toybox/src/node-lockdown.js';
 
 // after lockdown: these run under SES
-const { E } = await import('@endo/far');
 const { makeTree } = await import('@vattr/toybox/src/dir-tree.js');
 const { makeToyboxes } = await import('@vattr/toybox/src/toyboxes.js');
 const { makeWorkerd } = await import('@vattr/toybox/src/workerd-process.js');
@@ -108,7 +107,6 @@ const kernel = await box.admin('backlog');
 const source = path => readFile(path, 'utf8');
 const { planner, executor } = await wireRobot({
   kernel,
-  E,
   sources: {
     webApp: await source(join(pkgDir, 'examples', 'webapp.js')),
     llm: await source(join(here, 'llm.js')),
@@ -119,7 +117,7 @@ const { planner, executor } = await wireRobot({
   repo,
 });
 if (!executor) throw Error('unreachable: a repo makes an executor');
-const robot = new Robot({ E, planner, executor, newId: randomUUID });
+const robot = new Robot({ planner, executor, newId: randomUUID });
 
 const origin = `http://127.0.0.1:${port}`;
 const server = createServer(

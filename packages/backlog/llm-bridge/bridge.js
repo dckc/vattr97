@@ -70,6 +70,7 @@ export const parseQuestion = body => {
  * @param {Ask} io.ask the model
  * @param {string} io.secret what callers show, as `authorization: Bearer <secret>`
  * @param {(message: string) => void} [io.log]
+ * @param {number} [io.maxInFlight] how many questions it answers at once; more get 503
  * @returns {(request: Request) => Promise<Response>}
  */
 export const makeBridgeHandler = ({

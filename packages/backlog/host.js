@@ -12,6 +12,8 @@
  * test/backlog.test.js and serve-app.js both wire the robot with it.
  */
 
+import { E } from '@endo/far';
+
 /** @import { Remote } from '@vattr/toybox/src/types.js' */
 
 /**
@@ -57,13 +59,12 @@ export const githubHeaders = token =>
  *
  * @param {object} io
  * @param {Kernel} io.kernel
- * @param {(target: any) => any} io.E
  * @param {Sources} io.sources
  * @param {Bridge} io.bridge
  * @param {Repo} [io.repo]
  * @returns {Promise<{ planner: Remote, executor?: Remote, admins: Remote[] }>}
  */
-export const wireRobot = async ({ kernel, E, sources, bridge, repo }) => {
+export const wireRobot = async ({ kernel, sources, bridge, repo }) => {
   const webApps = await kernel.createVat(sources.webApp, {
     egress: await kernel.makeDevice('lan'),
   });

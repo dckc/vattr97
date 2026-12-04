@@ -176,7 +176,6 @@ const setUp = async (t, bridge, repo) => {
   // the host, as host.js wires it
   return wireRobot({
     kernel: k,
-    E,
     sources: {
       webApp: await toyboxSource('webapp.js'),
       llm: await kvat('llm.js'),
@@ -392,7 +391,6 @@ test("a chat app plans and approves through the proxy, which reaches the robot a
   // the robot app: the Robot, served over Cap'n Web
   let n = 0;
   const robot = new Robot({
-    E,
     planner,
     executor,
     newId: () => `plan-${(n += 1)}`,
