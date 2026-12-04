@@ -3861,9 +3861,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vattr97@workspace:.":
+"value-games@workspace:.":
   version: 0.0.0-use.local
-  resolution: "vattr97@workspace:."
+  resolution: "value-games@workspace:."
   dependencies:
     "@endo/init": "npm:^1.1.13"
     eslint: "npm:^9.39.4"
