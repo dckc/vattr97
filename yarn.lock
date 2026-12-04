@@ -1424,7 +1424,16 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@vattr/toybox@workspace:packages/toybox":
+"@vattr/toybox-wallet@workspace:packages/toybox-wallet":
+  version: 0.0.0-use.local
+  resolution: "@vattr/toybox-wallet@workspace:packages/toybox-wallet"
+  dependencies:
+    "@vattr/toybox": "workspace:^"
+    wrangler: "npm:4.149.0"
+  languageName: unknown
+  linkType: soft
+
+"@vattr/toybox@workspace:^, @vattr/toybox@workspace:packages/toybox":
   version: 0.0.0-use.local
   resolution: "@vattr/toybox@workspace:packages/toybox"
   dependencies:
