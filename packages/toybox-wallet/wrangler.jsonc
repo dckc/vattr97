@@ -1,0 +1,33 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // the toybox wallet as a Cloudflare Worker; yarn build writes dist
+  "name": "toybox-wallet",
+  "main": "dist/worker.js",
+  "base_dir": "dist",
+  "no_bundle": true,
+  "find_additional_modules": true,
+  "rules": [{ "type": "Text", "globs": ["**/*.txt"], "fallthrough": false }],
+  "compatibility_date": "2026-10-01",
+  "durable_objects": {
+    "bindings": [
+      { "name": "KERNEL", "class_name": "Kernel" },
+      { "name": "DIRECTORY", "class_name": "Directory" },
+    ],
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Kernel", "Directory"] },
+  ],
+  // Dynamic Workers: each vat a facet of its kernel; this takes the Workers Paid plan
+  "worker_loaders": [{ "binding": "LOADER" }],
+  // the service bindings the boot vat may grant to vats
+  "vars": { "GRANTABLE": [] },
+  // what config.capnp's disk and network services give the kernel
+  "services": [
+    { "binding": "BOOT", "service": "toybox-wallet", "entrypoint": "Boot" },
+    { "binding": "INTERNET", "service": "toybox-wallet", "entrypoint": "Internet" },
+    { "binding": "LAN", "service": "toybox-wallet", "entrypoint": "Nowhere" },
+    { "binding": "NIX_STORE", "service": "toybox-wallet", "entrypoint": "Nowhere" },
+    { "binding": "GIT_CHECKOUT", "service": "toybox-wallet", "entrypoint": "Nowhere" },
+    { "binding": "SOURCE", "service": "toybox-wallet", "entrypoint": "Source" },
+  ],
+}
