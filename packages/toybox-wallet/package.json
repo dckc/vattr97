@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "build": "node ../toybox/build-cloudflare.js --out dist ../toybox/examples/wallet ../toybox/examples",
-    "deploy": "yarn build && wrangler deploy"
+    "deploy": "yarn build && wrangler deploy",
+    "reset": "scripts/reset.sh"
   },
   "devDependencies": {
     "@vattr/toybox": "workspace:^",

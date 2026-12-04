@@ -11,6 +11,8 @@ curl --data-binary @key https://toybox-wallet.<account>.workers.dev/.toybox/owne
 
 ## Demo: rights you can hand on, and a game you can't cheat at
 
+To start over, `yarn reset --yes`: it deletes the Worker and all its state, deploys it again, and leaves a new `owner-url` and `claude-guest-url` in `~/.config/toybox-wallet-cf`, with `erights` and the guest `claude` already made, and the starters the demo doesn't use (`counters`, `jwtSigners`, `rholoSigners`) forgotten. A browser that held an old link: open the new one, then reload.
+
 Each person needs a browser profile of their own: a profile keeps one link. Every step is a form on the wallet page; "call" means the row for that name in the names table.
 
 ### 1. A right to read erights.org, attenuated twice
