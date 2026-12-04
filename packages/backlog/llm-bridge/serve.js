@@ -6,7 +6,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { main } from './bridge.js';
+import { main, makeRunClaude } from './bridge.js';
 
 // claude runs where there's nothing to read: no project, no CLAUDE.md
 const scratch = await mkdtemp(join(tmpdir(), 'llm-bridge-'));
@@ -21,26 +21,14 @@ await main({
   }),
   secret: process.env.LLM_BRIDGE_SECRET,
   newSecret: () => randomUUID(),
-  run: (args, stdin) =>
-    new Promise((resolve, reject) => {
-      const child = spawn(process.env.CLAUDE_BIN ?? 'claude', args, {
-        cwd: scratch,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-      /** @type {Buffer[]} */
-      const out = [];
-      /** @type {Buffer[]} */
-      const err = [];
-      child.stdout.on('data', c => out.push(c));
-      child.stderr.on('data', c => err.push(c));
-      child.on('error', reject);
-      child.on('close', code => {
-        const stdout = Buffer.concat(out).toString();
-        // claude -p reports a model's failure in its JSON, with a nonzero exit
-        if (code === 0 || stdout.trim().startsWith('{')) resolve(stdout);
-        else reject(Error(`claude exited ${code}: ${Buffer.concat(err)}`));
-      });
-      child.stdin.end(stdin);
+  makeRun: timeoutMs =>
+    makeRunClaude({
+      spawn,
+      setTimeout,
+      clearTimeout,
+      bin: process.env.CLAUDE_BIN ?? 'claude',
+      cwd: scratch,
+      timeoutMs,
     }),
   createServer,
 });

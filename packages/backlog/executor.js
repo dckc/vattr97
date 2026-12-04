@@ -1,13 +1,15 @@
 /**
  * A backlog executor: it carries out a plan (planner.js) on one GitHub
- * repo's issues. It holds two WebApps (../webapp.js) and nothing else: one
+ * repo's issues. It holds two WebApps (toybox's examples/webapp.js) and nothing else: one
  * at the repo's `/issues`, one at its `/labels`, each with a token in
  * headers it can't read. So it can create issues, add labels to them, and
  * list them and the repo's labels, in that one repo; it can't close,
  * comment, delete, or reach another repo, whatever a plan says.
  *
  * It trusts no plan: it checks each against the same shape the planner
- * does, and its labels against the repo's, before the first step runs.
+ * does, its labels against the repo's, and that each label step names an
+ * issue (not a pull request, which GitHub labels through the same path),
+ * before the first step runs.
  * Steps run in order; if one fails, it says which, and which already ran.
  *
  * A host makes the WebApps, for repo `owner/repo` and a token that can
@@ -32,8 +34,10 @@
 
 /** The most issues a list answers. */
 export const MAX_LISTED = 30;
-/** The most labels it reads; GitHub's largest page. */
-const MAX_LABELS = 100;
+/** Labels per page it reads: GitHub's largest page. */
+const LABELS_PER_PAGE = 100;
+/** The most pages of labels it reads: a bound on a repo it's handed. */
+export const MAX_LABEL_PAGES = 10;
 /** The most steps a plan may have, as in planner.js. */
 const MAX_STEPS = 10;
 
@@ -103,8 +107,37 @@ export const buildRootObject = ({ E, M, zone }, { issues, labels }) => {
 
   /** The repo's labels' names, as of now. @returns {Promise<string[]>} */
   const repoLabels = async () => {
-    const text = await E(E(labels).query({ per_page: MAX_LABELS })).get();
-    return harden(parse(text, 'labels').map(labelName));
+    /** @type {string[]} */
+    const names = [];
+    for (let page = 1; page <= MAX_LABEL_PAGES; page += 1) {
+      const text = await E(
+        E(labels).query({ per_page: LABELS_PER_PAGE, page }),
+      ).get();
+      const batch = parse(text, 'labels');
+      names.push(...batch.map(labelName));
+      // a short page is the last
+      if (batch.length < LABELS_PER_PAGE) break;
+    }
+    return harden(names);
+  };
+
+  /**
+   * Why a label step can't go to issue `n`, if it can't: GitHub labels
+   * pull requests through the same path, so ask what `n` is first.
+   *
+   * @param {number} n
+   * @returns {Promise<string | undefined>}
+   */
+  const notAnIssue = async n => {
+    let text;
+    try {
+      text = await E(E(issues).pathjoin(`issues/${n}`)).get();
+    } catch (err) {
+      return `there is no issue ${n} (${err instanceof Error ? err.message.split(':')[0] : err})`;
+    }
+    return parse(text, 'issue').pull_request
+      ? `${n} is a pull request, not an issue`
+      : undefined;
   };
 
   /**
@@ -192,6 +225,12 @@ export const buildRootObject = ({ E, M, zone }, { issues, labels }) => {
                 `step ${i}: the repo has no label ${JSON.stringify(label)}`,
               );
         });
+        // a label step must name an issue: not a pull request, not nothing
+        for (const [i, step] of plan.steps.entries()) {
+          if (step.op !== 'label') continue;
+          const why = await notAnIssue(step.issue);
+          if (why) throw Error(`step ${i}: ${why}`);
+        }
         /** @type {Outcome[]} */
         const done = [];
         for (const [i, step] of plan.steps.entries()) {

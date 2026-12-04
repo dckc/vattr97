@@ -37,7 +37,10 @@ A plan's steps are one of:
 
 Labels must already exist in the repo: the host reads them from the
 executor and gives them to the planner, the model is asked to use only
-those, and both the planner and the executor refuse any other. Closing,
+those, and both the planner and the executor refuse any other. The
+executor reads up to 1,000 labels (ten pages). A `label` step must name an
+issue: the executor refuses a pull request (GitHub labels them through the
+same path) or a number with no issue, before any step runs. Closing,
 commenting, and removing labels aren't steps; the model is told to say so.
 
 ## GitHub setup
@@ -115,19 +118,26 @@ chat app / curl ──HTTP──► proxy ──Cap'n Web──► robot app ─
 
 - **The robot app** (`serve-app.js`, `robot.js`) is the host: it starts a
   toybox, wires the vats (`host.js`), and serves a `Robot` over Cap'n Web
-  at `http://127.0.0.1:8791/rpc`. It alone holds the bridge's secret and
-  the GitHub token. It keeps each plan by id until you approve it, in
-  memory: a restart forgets plans not yet approved.
+  at `http://127.0.0.1:8791/rpc`, only to callers showing `APP_SECRET`. It
+  alone holds the bridge's secret and the GitHub token. It keeps each plan
+  by id until you approve it, in memory: a restart forgets plans not yet
+  approved.
 - **The proxy** (`serve-proxy.js`, `proxy.js`) is where chat apps talk:
   plain HTTP and JSON on `http://127.0.0.1:8792`, passed on to the app.
-  It holds no secret of the robot's, only the app's address; it can do
-  what the `Robot` offers and nothing else.
+  It holds the app's secret and address, and none of the robot's secrets;
+  it can do what the `Robot` offers and nothing else.
+
+So a process on the host can't skip the proxy and approve plans at the
+app: it would need `APP_SECRET`. Give the proxy its own `PROXY_SECRET` to
+decide who may use it.
 
 With the LLM bridge running ([llm-bridge/README.md](llm-bridge/README.md)),
 from `packages/backlog`, in two terminals:
 
 ```sh
 yarn workspace @vattr/toybox run build
+export APP_SECRET=$(openssl rand -base64 24)   # in both terminals
+
 LLM_BRIDGE_SECRET=... GITHUB_REPO=OWNER/REPO GITHUB_TOKEN_FILE=~/.config/vattr97/gh-token \
   node serve-app.js
 

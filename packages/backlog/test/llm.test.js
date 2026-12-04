@@ -1,4 +1,5 @@
 /** @file The LLM bridge, the Llm kind, and the backlog planner, in one process: liveslots over in-memory vatstores, a fetch device over the bridge's handler, and a scripted model. */
+import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { E, Far } from '@endo/far';
@@ -10,6 +11,7 @@ import {
   makeBridgeHandler,
   makeClaudeAsk,
   parseClaudeOutput,
+  makeRunClaude,
 } from '../llm-bridge/bridge.js';
 import { buildRootObject as buildWebApp } from '@vattr/toybox/examples/webapp.js';
 import { buildRootObject as buildLlm } from '../llm.js';
@@ -137,6 +139,108 @@ test('the bridge says the model failed, and not why, when it does', async () => 
   assert.match(logged.join(''), /token expired/);
 });
 
+/**
+ * A fake `spawn`, and its children: each answers `stdout` and exits 0 when
+ * told to `finish()`, and records whether it was killed.
+ */
+const makeFakeSpawn = () => {
+  /** @type {any[]} */
+  const children = [];
+  /** @param {string} bin @param {string[]} args @param {{ cwd: string }} opts */
+  const spawn = (bin, args, { cwd }) => {
+    const child = Object.assign(new EventEmitter(), {
+      bin,
+      args,
+      cwd,
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      stdin: { end: (/** @type {string} */ s) => (child.stdinText = s) },
+      stdinText: '',
+      killed: '',
+      /** @param {string} signal */
+      kill: signal => {
+        child.killed = signal;
+        child.emit('close', null);
+      },
+      /** @param {string} out */
+      finish: out => {
+        child.stdout.emit('data', Buffer.from(out));
+        child.emit('close', 0);
+      },
+    });
+    children.push(child);
+    return child;
+  };
+  return { spawn, children };
+};
+
+/** Timers that fire when told to. */
+const makeFakeTimers = () => {
+  /** @type {Map<number, () => void>} */
+  const pending = new Map();
+  let next = 0;
+  return {
+    /** @param {() => void} f */
+    setTimeout: f => (pending.set((next += 1), f), next),
+    /** @param {number} t */
+    clearTimeout: t => void pending.delete(t),
+    fireAll: () => {
+      for (const [t, f] of pending) (pending.delete(t), f());
+    },
+    pending,
+  };
+};
+
+test('claude runs in its scratch dir, with the prompt on stdin, and is killed if it outlives its timeout', async () => {
+  const { spawn, children } = makeFakeSpawn();
+  const timers = makeFakeTimers();
+  const run = makeRunClaude({
+    spawn: /** @type {any} a fake */ (spawn),
+    ...timers,
+    bin: '/bin/claude',
+    cwd: '/scratch',
+    timeoutMs: 120_000,
+  });
+
+  const answered = run(['-p'], 'the prompt');
+  children[0].finish('{"result":"ok"}');
+  assert.equal(await answered, '{"result":"ok"}');
+  assert.equal(children[0].stdinText, 'the prompt');
+  assert.equal(children[0].cwd, '/scratch');
+  assert.equal(children[0].bin, '/bin/claude');
+  assert.equal(children[0].killed, '');
+  assert.equal(timers.pending.size, 0, 'its timer was cleared');
+
+  const hung = run(['-p'], 'the prompt');
+  timers.fireAll();
+  await assert.rejects(hung, /^Error: claude: no answer in 120s$/);
+  assert.equal(children[1].killed, 'SIGKILL');
+});
+
+test('a bridge answers at most maxInFlight questions at once; more are told to try again', async () => {
+  /** @type {((a: Answer) => void)[]} */
+  const waiting = [];
+  const handler = makeBridgeHandler({
+    secret: SECRET,
+    ask: () => new Promise(resolve => waiting.push(resolve)),
+    maxInFlight: 2,
+  });
+  const ask = () => handler(post(JSON.stringify({ system: 's', prompt: 'p' })));
+  const first = ask();
+  const second = ask();
+  await new Promise(resolve => setImmediate(resolve));
+  const third = await ask();
+  assert.equal(third.status, 503);
+  assert.equal(third.headers.get('retry-after'), '5');
+  for (const resolve of waiting) resolve({ text: 'done' });
+  assert.deepEqual([(await first).status, (await second).status], [200, 200]);
+  // and once they're answered, there's room again
+  const fourth = ask();
+  await new Promise(resolve => setImmediate(resolve));
+  waiting[2]({ text: 'again' });
+  assert.equal((await fourth).status, 200);
+});
+
 test('claude -p runs with no tools, MCP servers, settings, or session; the prompt goes on stdin', async () => {
   const schema = { type: 'object' };
   assert.deepEqual(claudeArgs({ system: 'sys', schema }, 'haiku'), [
@@ -254,6 +358,17 @@ test('an Llm made with the wrong secret, or a bridge answering garbage, fails pl
     E(garbage).askJson('s', 'p', {}),
     /llm: no json in answer/,
   );
+
+  // JSON that isn't an object: its own error, not a TypeError
+  const nullish = makeLlm(() => /** @type {any} */ (null)).llm;
+  for (const answer of [
+    E(nullish).ask('s', 'p'),
+    E(nullish).askJson('s', 'p', {}),
+  ])
+    await assert.rejects(
+      answer,
+      /^Error: llm: the bridge answered JSON that is not an object$/,
+    );
 });
 
 /** The repo's labels, as an executor would read them. */

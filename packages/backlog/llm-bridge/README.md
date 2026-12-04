@@ -62,13 +62,15 @@ export LLM_BRIDGE_SECRET=...         # or skip it: the bridge prints a new one
 node llm-bridge/serve.js --port 8790 --model haiku
 ```
 
-| Option / variable   | Default      | Meaning                                |
-| ------------------- | ------------ | -------------------------------------- |
-| `--port`            | `8790`       | port to listen on                      |
-| `--host`            | `127.0.0.1`  | address to listen on; keep it loopback |
-| `--model`           | claude's     | model alias or name                    |
-| `LLM_BRIDGE_SECRET` | new, printed | what callers send as `Bearer <secret>` |
-| `CLAUDE_BIN`        | `claude`     | path to the claude CLI                 |
+| Option / variable   | Default      | Meaning                                            |
+| ------------------- | ------------ | -------------------------------------------------- |
+| `--port`            | `8790`       | port to listen on                                  |
+| `--host`            | `127.0.0.1`  | address to listen on; keep it loopback             |
+| `--model`           | claude's     | model alias or name                                |
+| `--timeout`         | `120`        | seconds before a question's claude is killed (502) |
+| `--concurrency`     | `2`          | questions answered at once; more get 503           |
+| `LLM_BRIDGE_SECRET` | new, printed | what callers send as `Bearer <secret>`             |
+| `CLAUDE_BIN`        | `claude`     | path to the claude CLI                             |
 
 `claude` runs in an empty scratch directory, so it reads no project files
 or CLAUDE.md.
@@ -89,13 +91,15 @@ curl -s http://127.0.0.1:8790/ask \
 # {"json":{"city":"Paris"}}
 ```
 
-| Answer  | Means                                                                               |
-| ------- | ----------------------------------------------------------------------------------- |
-| 200     | `{ "text": ... }`, or `{ "json": ... }` when you sent a schema                      |
-| 400     | the body isn't `{ system, prompt, schema? }`, or a prompt is over 32,000 characters |
-| 401     | wrong or missing secret                                                             |
-| 404/405 | not `POST /ask`                                                                     |
-| 502     | claude failed; the bridge's log says why (callers aren't told)                      |
+| Answer  | Means                                                                                                                                          |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200     | `{ "text": ... }`, or `{ "json": ... }` when you sent a schema                                                                                 |
+| 400     | the body isn't `{ system, prompt, schema? }`, or a prompt is over 32,000 characters, or the request isn't one fetch can express (e.g. `TRACE`) |
+| 401     | wrong or missing secret                                                                                                                        |
+| 404/405 | not `POST /ask`                                                                                                                                |
+| 413     | the body is over 1 MiB; it's refused before it's all read                                                                                      |
+| 502     | claude failed, or took longer than `--timeout`; the bridge's log says why (callers aren't told)                                                |
+| 503     | `--concurrency` questions are already running; try again (`retry-after: 5`)                                                                    |
 
 ## Plan through it from a toybox
 

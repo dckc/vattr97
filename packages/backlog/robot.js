@@ -13,13 +13,35 @@
  * Plans live in this process, so a restart forgets the ones not yet
  * approved.
  */
-import { RpcTarget } from 'capnweb';
+import { RpcTarget, newHttpBatchRpcResponse } from 'capnweb';
 
 /** @import { Remote } from '@vattr/toybox/src/types.js' */
 /** @import { Plan } from './planner.js' */
 
 /** The most plans it keeps waiting for approval; the oldest goes first. */
 export const MAX_PENDING = 20;
+
+/**
+ * The robot app's HTTP handler: `robot` over Cap'n Web (HTTP batch) at
+ * `/rpc`, for whoever shows `secret` as `authorization: Bearer <secret>`,
+ * and nothing else. The proxy holds the secret; so a process on the host
+ * can't skip the proxy and approve plans itself.
+ *
+ * @param {object} io
+ * @param {Robot} io.robot
+ * @param {string} io.secret
+ * @returns {(request: Request) => Promise<Response>}
+ */
+export const makeAppHandler = ({ robot, secret }) => {
+  if (!secret) throw Error('the robot app needs a secret');
+  return async request => {
+    if (new URL(request.url).pathname !== '/rpc')
+      return new Response('not found', { status: 404 });
+    if (request.headers.get('authorization') !== `Bearer ${secret}`)
+      return new Response('unauthorized', { status: 401 });
+    return newHttpBatchRpcResponse(request, robot);
+  };
+};
 
 export class Robot extends RpcTarget {
   #E;
@@ -94,7 +116,7 @@ export class Robot extends RpcTarget {
   }
 
   /** Forget the plan kept under `id`. @param {string} id */
-  discard(id) {
+  async discard(id) {
     if (!this.#pending.delete(id))
       throw Error(`discard: no plan ${JSON.stringify(id)}`);
     return { id };

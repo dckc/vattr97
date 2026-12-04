@@ -16,12 +16,13 @@
  *
  *     200 { "text": "..." }          without a schema
  *     200 { "json": ... }            with one, as the model filled it in
- *     4xx/502 { "error": "..." }
+ *     4xx/502/503 { "error": "..." }    503: busy, with retry-after
  */
 import { parseArgs } from 'node:util';
 
 /**
  * @import { IncomingMessage, ServerResponse, Server } from 'node:http';
+ * @import { ChildProcess } from 'node:child_process';
  */
 
 /** What a caller asks. @typedef {{ system: string, prompt: string, schema?: Record<string, unknown> }} Question */
@@ -71,8 +72,14 @@ export const parseQuestion = body => {
  * @param {(message: string) => void} [io.log]
  * @returns {(request: Request) => Promise<Response>}
  */
-export const makeBridgeHandler = ({ ask, secret, log = () => {} }) => {
+export const makeBridgeHandler = ({
+  ask,
+  secret,
+  log = () => {},
+  maxInFlight = MAX_IN_FLIGHT,
+}) => {
   if (!secret) throw Error('a bridge needs a secret');
+  let inFlight = 0;
   return async request => {
     const { pathname } = new URL(request.url);
     if (pathname !== '/ask') return json(404, { error: 'not found' });
@@ -87,15 +94,74 @@ export const makeBridgeHandler = ({ ask, secret, log = () => {} }) => {
     }
     const question = parseQuestion(body);
     if (typeof question === 'string') return json(400, { error: question });
+    // each question runs a model: no more than maxInFlight at once
+    if (inFlight >= maxInFlight) {
+      const res = json(503, { error: 'busy; try again shortly' });
+      res.headers.set('retry-after', '5');
+      return res;
+    }
+    inFlight += 1;
     try {
       return json(200, await ask(question));
     } catch (err) {
       // the model's failure, not the caller's: say so without its details
       log(`ask failed: ${err instanceof Error ? err.message : err}\n`);
       return json(502, { error: 'the model failed' });
+    } finally {
+      inFlight -= 1;
     }
   };
 };
+
+/** How many questions a bridge answers at once, by default. */
+export const MAX_IN_FLIGHT = 2;
+/** How long `claude` may take to answer, by default, in seconds. */
+export const TIMEOUT_SECONDS = 120;
+
+/**
+ * Run `claude` as a child process: its stdout, once it exits. A child
+ * still running after `timeoutMs` is killed, and the run fails.
+ *
+ * @param {object} io
+ * @param {(cmd: string, args: string[], opts: object) => ChildProcess} io.spawn
+ * @param {(f: () => void, ms: number) => unknown} io.setTimeout
+ * @param {(t: any) => void} io.clearTimeout
+ * @param {string} io.bin the claude CLI
+ * @param {string} io.cwd where it runs: somewhere with nothing to read
+ * @param {number} io.timeoutMs
+ * @returns {(args: string[], stdin: string) => Promise<string>}
+ */
+export const makeRunClaude =
+  ({ spawn, setTimeout, clearTimeout, bin, cwd, timeoutMs }) =>
+  (args, stdin) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(bin, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill('SIGKILL');
+      }, timeoutMs);
+      /** @type {Buffer[]} */
+      const out = [];
+      /** @type {Buffer[]} */
+      const err = [];
+      child.stdout?.on('data', c => out.push(c));
+      child.stderr?.on('data', c => err.push(c));
+      child.on('error', e => {
+        clearTimeout(timer);
+        reject(e);
+      });
+      child.on('close', code => {
+        clearTimeout(timer);
+        if (timedOut)
+          return reject(Error(`claude: no answer in ${timeoutMs / 1000}s`));
+        const stdout = Buffer.concat(out).toString();
+        // claude -p reports a model's failure in its JSON, with a nonzero exit
+        if (code === 0 || stdout.trim().startsWith('{')) resolve(stdout);
+        else reject(Error(`claude exited ${code}: ${Buffer.concat(err)}`));
+      });
+      child.stdin?.end(stdin);
+    });
 
 /**
  * `claude -p`'s arguments for `question`: no tools, no MCP servers, no
@@ -165,36 +231,105 @@ export const makeClaudeAsk =
       schema !== undefined,
     );
 
+/** The most bytes a request's body may hold, by default: a bound on what one request can make a server hold. */
+export const MAX_BODY = 1024 * 1024;
+
 /**
- * A Node `http` listener that answers as `handler` does.
+ * A Node `http` listener that answers as `handler` does. Nothing a
+ * request does can stop the server: a body over `maxBody` is refused
+ * (413) as soon as it says so or goes over, before it's all read; a
+ * request fetch can't express, such as `TRACE`, is refused (400); and a
+ * handler that throws answers 500. Each request is answered once.
  *
  * @param {(request: Request) => Promise<Response>} handler
  * @param {string} origin what request URLs are relative to
+ * @param {object} [opts]
+ * @param {number} [opts.maxBody]
+ * @param {(message: string) => void} [opts.log]
  * @returns {(req: IncomingMessage, res: ServerResponse) => void}
  */
-export const nodeListener = (handler, origin) => (req, res) => {
-  /** @type {Buffer[]} */
-  const chunks = [];
-  req.on('data', c => chunks.push(c));
-  req.on('end', async () => {
-    const method = req.method ?? 'GET';
-    /** @type {[string, string][]} */
-    const headers = [];
-    for (const [k, v] of Object.entries(req.headers))
-      if (typeof v === 'string') headers.push([k, v]);
-    const body =
-      method === 'GET' || method === 'HEAD'
-        ? undefined
-        : Buffer.concat(chunks).toString();
-    const response = await handler(
-      new Request(new URL(req.url ?? '/', origin), { method, headers, body }),
-    );
-    res.writeHead(response.status, Object.fromEntries(response.headers));
-    res.end(await response.text());
-  });
-};
+export const nodeListener =
+  (handler, origin, { maxBody = MAX_BODY, log = () => {} } = {}) =>
+  (req, res) => {
+    let answered = false;
+    /** @param {number} status @param {unknown} body @param {Record<string, string>} [headers] */
+    const answer = (status, body, headers = {}) => {
+      if (answered) return;
+      answered = true;
+      const text = typeof body === 'string' ? body : JSON.stringify(body);
+      res.writeHead(status, {
+        'content-type': 'application/json',
+        ...headers,
+      });
+      res.end(text);
+    };
+    /** Refuse an oversized body, and stop reading it. */
+    const tooLarge = () => {
+      answer(
+        413,
+        { error: `the body is over ${maxBody} bytes` },
+        {
+          connection: 'close',
+        },
+      );
+      req.destroy();
+    };
+    if (Number(req.headers['content-length'] ?? 0) > maxBody) return tooLarge();
+    req.on('error', err => {
+      log(`request: ${err.message}\n`);
+      answer(400, { error: 'bad request' });
+    });
+    /** @type {Buffer[]} */
+    const chunks = [];
+    let size = 0;
+    req.on('data', c => {
+      size += c.length;
+      if (size > maxBody) tooLarge();
+      else chunks.push(c);
+    });
+    req.on('end', async () => {
+      if (answered) return;
+      const method = req.method ?? 'GET';
+      /** @type {Request} */
+      let request;
+      try {
+        /** @type {[string, string][]} */
+        const headers = [];
+        for (const [k, v] of Object.entries(req.headers))
+          if (typeof v === 'string') headers.push([k, v]);
+        const body =
+          method === 'GET' || method === 'HEAD'
+            ? undefined
+            : Buffer.concat(chunks).toString();
+        request = new Request(new URL(req.url ?? '/', origin), {
+          method,
+          headers,
+          body,
+        });
+      } catch (err) {
+        // fetch refuses some methods (CONNECT, TRACE, TRACK) and some URLs
+        log(
+          `${method} ${req.url}: ${err instanceof Error ? err.message : err}\n`,
+        );
+        return answer(400, { error: 'bad request' });
+      }
+      try {
+        const response = await handler(request);
+        const text = await response.text();
+        if (answered) return;
+        answered = true;
+        res.writeHead(response.status, Object.fromEntries(response.headers));
+        res.end(text);
+      } catch (err) {
+        log(
+          `${method} ${req.url}: ${err instanceof Error ? err.message : err}\n`,
+        );
+        answer(500, { error: 'internal error' });
+      }
+    });
+  };
 
-const HELP = `usage: llm-bridge [--host H] [--port N] [--model M]
+const HELP = `usage: llm-bridge [--host H] [--port N] [--model M] [--timeout S] [--concurrency N]
 
 Serves POST /ask on H:N (127.0.0.1:8790 by default), answered by
 \`claude -p\`. Listen elsewhere than loopback only where something else
@@ -202,6 +337,9 @@ keeps it local, as a container whose port is published on 127.0.0.1.
 Its secret is LLM_BRIDGE_SECRET, or a new one it prints. claude
 authenticates as it would anyway: CLAUDE_CODE_OAUTH_TOKEN (from
 \`claude setup-token\`) for a subscription, or your login.
+A question gets --timeout seconds (${TIMEOUT_SECONDS} by default) before claude is
+killed; at most --concurrency (${MAX_IN_FLIGHT}) run at once, and more are told
+to try again (503).
 `;
 
 /**
@@ -212,7 +350,7 @@ authenticates as it would anyway: CLAUDE_CODE_OAUTH_TOKEN (from
  * @param {Promise<unknown>} io.stopped
  * @param {string | undefined} io.secret
  * @param {() => string} io.newSecret
- * @param {(args: string[], stdin: string) => Promise<string>} io.run
+ * @param {(timeoutMs: number) => (args: string[], stdin: string) => Promise<string>} io.makeRun runs claude, given how long it may take; see makeRunClaude
  * @param {(listener: (req: IncomingMessage, res: ServerResponse) => void) => Server} io.createServer
  */
 export const main = async ({
@@ -222,7 +360,7 @@ export const main = async ({
   stopped,
   secret,
   newSecret,
-  run,
+  makeRun,
   createServer,
 }) => {
   let values;
@@ -233,6 +371,8 @@ export const main = async ({
         host: { type: 'string' },
         port: { type: 'string' },
         model: { type: 'string' },
+        timeout: { type: 'string' },
+        concurrency: { type: 'string' },
       },
     }));
   } catch {
@@ -240,15 +380,20 @@ export const main = async ({
   }
   const port = Number(values.port ?? '8790');
   if (!Number.isInteger(port) || port <= 0 || port > 65535) return print(HELP);
+  const timeout = Number(values.timeout ?? TIMEOUT_SECONDS);
+  const concurrency = Number(values.concurrency ?? MAX_IN_FLIGHT);
+  if (!(timeout > 0) || !Number.isInteger(concurrency) || concurrency < 1)
+    return print(HELP);
   const theSecret = secret || newSecret();
   const handler = makeBridgeHandler({
-    ask: makeClaudeAsk({ run, model: values.model }),
+    ask: makeClaudeAsk({ run: makeRun(timeout * 1000), model: values.model }),
     secret: theSecret,
     log,
+    maxInFlight: concurrency,
   });
   const host = values.host ?? '127.0.0.1';
   const origin = `http://${host.includes(':') ? `[${host}]` : host}:${port}`;
-  const server = createServer(nodeListener(handler, origin));
+  const server = createServer(nodeListener(handler, origin, { log }));
   await new Promise(resolve =>
     server.listen(port, host, () => resolve(undefined)),
   );

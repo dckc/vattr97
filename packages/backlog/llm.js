@@ -30,11 +30,17 @@ export const buildRootObject = ({ E, Far, M, zone }) => {
   const post = async (endpoint, question) => {
     /** @type {string} */
     const body = await E(endpoint).post(JSON.stringify(question));
+    /** @type {unknown} */
+    let answer;
     try {
-      return JSON.parse(body);
+      answer = JSON.parse(body);
     } catch {
       throw Error('llm: the bridge answered something other than JSON');
     }
+    // null, a number, or an array would make `in` or destructuring throw a TypeError
+    if (typeof answer !== 'object' || answer === null || Array.isArray(answer))
+      throw Error('llm: the bridge answered JSON that is not an object');
+    return /** @type {Record<string, unknown>} */ (answer);
   };
 
   /** @type {(endpoint: Remote) => object} */

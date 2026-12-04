@@ -7,14 +7,18 @@
  */
 
 /**
+ * An issue titled `fail me` fails to be created (500), for a step that
+ * fails partway through a plan.
+ *
  * @param {object} opts
  * @param {string} opts.token the one token it answers
  * @param {string} [opts.host] the host it answers for; any, if none
+ * @param {string[]} [opts.moreLabels] labels after the first three, for paging
  */
-export const makeGitHub = ({ token, host }) => {
+export const makeGitHub = ({ token, host, moreLabels = [] }) => {
   /** @type {{ method: string, path: string, body?: any }[]} */
   const requests = [];
-  const labels = ['bug', 'finish-today', 'multiple-days'];
+  const labels = ['bug', 'finish-today', 'multiple-days', ...moreLabels];
   /** @type {any[]} */
   const issues = [
     { number: 1, title: 'old one', state: 'closed', labels: [{ name: 'bug' }] },
@@ -58,11 +62,23 @@ export const makeGitHub = ({ token, host }) => {
     if (!request.headers.get('user-agent'))
       return json(403, { message: 'user-agent required' });
     const route = `${request.method} ${url.pathname}`;
-    if (route === 'GET /repos/owner/backlog/labels')
+    if (route === 'GET /repos/owner/backlog/labels') {
+      const perPage = Number(url.searchParams.get('per_page') ?? 30);
+      const page = Number(url.searchParams.get('page') ?? 1);
       return json(
         200,
-        labels.map(name => ({ name })),
+        labels
+          .slice((page - 1) * perPage, page * perPage)
+          .map(name => ({ name })),
       );
+    }
+    const one = url.pathname.match(/^\/repos\/owner\/backlog\/issues\/(\d+)$/);
+    if (request.method === 'GET' && one) {
+      const issue = issues.find(i => i.number === Number(one[1]));
+      return issue
+        ? json(200, shown(issue))
+        : json(404, { message: 'Not Found' });
+    }
     if (route === 'GET /repos/owner/backlog/issues') {
       const state = url.searchParams.get('state') ?? 'open';
       const only = url.searchParams.get('labels')?.split(',') ?? [];
@@ -76,6 +92,8 @@ export const makeGitHub = ({ token, host }) => {
       );
     }
     if (route === 'POST /repos/owner/backlog/issues') {
+      if (body.title === 'fail me')
+        return json(500, { message: 'Server Error' });
       const issue = {
         number: issues.length + 1,
         title: body.title,

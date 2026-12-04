@@ -23,7 +23,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { connect, createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,13 +40,14 @@ import { makeWorkerd } from '@vattr/toybox/src/workerd-process.js';
 import {
   makeBridgeHandler,
   makeClaudeAsk,
+  MAX_BODY,
   nodeListener,
 } from '../llm-bridge/bridge.js';
 import { systemFor } from '../planner.js';
 import { wireRobot } from '../host.js';
-import { Robot } from '../robot.js';
+import { Robot, makeAppHandler } from '../robot.js';
 import { makeProxyHandler } from '../proxy.js';
-import { newHttpBatchRpcResponse, newHttpBatchRpcSession } from 'capnweb';
+import { newHttpBatchRpcSession } from 'capnweb';
 import { makeGitHub } from './fake-github.js';
 
 /** @import { Ask, Question } from '../llm-bridge/bridge.js' */
@@ -186,6 +187,55 @@ const setUp = async (t, bridge, repo) => {
     repo,
   });
 };
+
+/**
+ * A raw HTTP request, as fetch won't send some (such as TRACE): its
+ * status, or the error that ended it.
+ *
+ * @param {string} origin
+ * @param {string} method
+ * @param {string} [body]
+ */
+const raw = (origin, method, body) =>
+  new Promise(resolve => {
+    const req = httpRequest(`${origin}/`, { method }, res => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', err => resolve(err.message));
+    req.end(body);
+  });
+
+test("no request stops a server: a method fetch can't express, an oversized body, a handler that throws", async t => {
+  const { serve } = await worldP;
+  const site = await serve(async request => {
+    if (request.headers.get('x-throw')) throw Error('the handler broke');
+    return new Response(`ok ${request.method}`);
+  });
+  t.after(site.close);
+  const ok = async () => (await fetch(`${site.origin}/`)).status;
+
+  // TRACE: the Request constructor refuses it; once, that killed the process
+  for (const method of ['TRACE', 'TRACK']) {
+    assert.equal(await raw(site.origin, method), 400, method);
+    assert.equal(await ok(), 200, `still up after ${method}`);
+  }
+
+  // a body over the limit is refused before it's all read: the client sees
+  // 413, or, still sending, the connection closed under it
+  const big = 'x'.repeat(MAX_BODY + 1);
+  assert.match(
+    String(await raw(site.origin, 'POST', big)),
+    /^413$|EPIPE|ECONNRESET/,
+  );
+  assert.equal(await ok(), 200, 'still up after an oversized body');
+
+  assert.equal(
+    (await fetch(`${site.origin}/`, { headers: { 'x-throw': '1' } })).status,
+    500,
+  );
+  assert.equal(await ok(), 200, 'still up after the handler threw');
+});
 
 test('a host gives a planner an Llm and nothing else; it plans through the bridge, across restarts', async t => {
   /** @type {Question[]} */
@@ -347,17 +397,23 @@ test("a chat app plans and approves through the proxy, which reaches the robot a
     executor,
     newId: () => `plan-${(n += 1)}`,
   });
-  const app = await serve(async request =>
-    newHttpBatchRpcResponse(request, robot),
-  );
+  const app = await serve(makeAppHandler({ robot, secret: 'app-secret' }));
   t.after(app.close);
+  const rpc = `${app.origin}/rpc`;
+  /** A session with the app, showing `secret`. @param {string} secret */
+  const session = secret =>
+    /** @type {any} a stub of the Robot */ (
+      newHttpBatchRpcSession(
+        new Request(rpc, { headers: { authorization: `Bearer ${secret}` } }),
+      )
+    );
+  // a process on the host can't skip the proxy: the app wants its secret
+  await assert.rejects(async () => session('wrong').labels());
+  assert.equal((await fetch(rpc, { method: 'POST', body: '[]' })).status, 401);
   // the proxy: plain HTTP, a new Cap'n Web session to the app per request
   const proxy = await serve(
     makeProxyHandler({
-      connect: () =>
-        /** @type {any} a stub of the Robot */ (
-          newHttpBatchRpcSession(app.origin)
-        ),
+      connect: () => session('app-secret'),
       secret: 'proxy-secret',
     }),
   );

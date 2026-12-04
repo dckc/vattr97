@@ -13,6 +13,7 @@
  *     GITHUB_REPO         owner/repo (required)
  *     GITHUB_TOKEN_FILE   a file holding a token for it (required)
  *     GITHUB_API          default https://api.github.com
+ *     APP_SECRET          what the proxy shows at /rpc (required)
  *     PORT                default 8791
  */
 import { spawn } from 'node:child_process';
@@ -39,13 +40,12 @@ import '@vattr/toybox/src/node-lockdown.js';
 
 // after lockdown: these run under SES
 const { E } = await import('@endo/far');
-const { newHttpBatchRpcResponse } = await import('capnweb');
 const { makeTree } = await import('@vattr/toybox/src/dir-tree.js');
 const { makeToyboxes } = await import('@vattr/toybox/src/toyboxes.js');
 const { makeWorkerd } = await import('@vattr/toybox/src/workerd-process.js');
 const { nodeListener } = await import('./llm-bridge/bridge.js');
 const { wireRobot } = await import('./host.js');
-const { Robot } = await import('./robot.js');
+const { Robot, makeAppHandler } = await import('./robot.js');
 
 const env = process.env;
 /** @param {string} name */
@@ -72,6 +72,7 @@ const repo = {
   ),
 };
 const port = Number(env.PORT ?? '8791');
+const appSecret = required('APP_SECRET');
 
 const fs = { chmod, cp, mkdir, readFile, rm, symlink, writeFile };
 // toybox's package: webapp.js, and (through its config) its build
@@ -122,11 +123,9 @@ const robot = new Robot({ E, planner, executor, newId: randomUUID });
 
 const origin = `http://127.0.0.1:${port}`;
 const server = createServer(
-  nodeListener(async request => {
-    if (new URL(request.url).pathname !== '/rpc')
-      return new Response('not found', { status: 404 });
-    return newHttpBatchRpcResponse(request, robot);
-  }, origin),
+  nodeListener(makeAppHandler({ robot, secret: appSecret }), origin, {
+    log: text => void process.stderr.write(text),
+  }),
 );
 await new Promise(resolve =>
   server.listen(port, '127.0.0.1', () => resolve(undefined)),

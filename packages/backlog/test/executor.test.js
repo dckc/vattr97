@@ -23,8 +23,13 @@ const HEADERS = harden({
 });
 
 /** An executor over a fake GitHub, made as a host would make it. */
-const setUp = () => {
-  const github = makeGitHub({ token: TOKEN, host: 'api.github.com' });
+/** @param {string[]} [moreLabels] labels after the fake's first three */
+const setUp = (moreLabels = []) => {
+  const github = makeGitHub({
+    token: TOKEN,
+    host: 'api.github.com',
+    moreLabels,
+  });
   const send = () => Promise.reject(Error('this vat imports nothing'));
   // one zone for both vats: in one process, a durable object can hold only
   // its own zone's objects, where in a kernel it would hold imports
@@ -74,7 +79,7 @@ test("an executor reads the repo's labels, and lists issues without pull request
   assert.deepEqual(
     requests.map(r => `${r.method} ${r.path}`),
     [
-      'GET /repos/owner/backlog/labels?per_page=100',
+      'GET /repos/owner/backlog/labels?per_page=100&page=1',
       `GET /repos/owner/backlog/issues?per_page=${MAX_LISTED}&state=closed`,
       `GET /repos/owner/backlog/issues?per_page=${MAX_LISTED}`,
     ],
@@ -175,17 +180,56 @@ test('an executor stops at a failing step, and says which steps already ran', as
       summary: 's',
       steps: [
         { op: 'createIssue', title: 'first' },
-        { op: 'label', issue: 99, labels: ['bug'] },
+        { op: 'createIssue', title: 'fail me' },
         { op: 'createIssue', title: 'never' },
       ],
     }),
-    /^Error: step 1 \(label\) failed: 404 on https:\/\/api\.github\.com\/repos\/owner\/backlog\/issues\/99\/labels: .*; steps that ran: createIssue$/,
+    /^Error: step 1 \(createIssue\) failed: 500 on https:\/\/api\.github\.com\/repos\/owner\/backlog\/issues: .*; steps that ran: createIssue$/,
   );
   assert.deepEqual(
     issues.map(i => i.title),
     ['old one', 'a pull request', 'first'],
     'the step after the failure never ran',
   );
+});
+
+test('an executor labels issues only: not a pull request, and not a number with no issue', async () => {
+  for (const [issue, why] of /** @type {[number, RegExp][]} */ ([
+    [2, /^Error: step 1: 2 is a pull request, not an issue$/],
+    [99, /^Error: step 1: there is no issue 99 \(404 on .*\)$/],
+  ])) {
+    const { executor, requests } = setUp();
+    await assert.rejects(
+      E(executor).run({
+        summary: 's',
+        steps: [
+          { op: 'createIssue', title: 'fine' },
+          { op: 'label', issue, labels: ['bug'] },
+        ],
+      }),
+      why,
+    );
+    assert.deepEqual(writes(requests), [], `nothing written for #${issue}`);
+  }
+});
+
+test("an executor reads every page of a repo's labels, so a label past the first hundred is a label", async () => {
+  const more = Array.from({ length: 150 }, (_, i) => `area-${i}`);
+  const { executor, requests } = setUp(more);
+  const labels = await E(executor).labels();
+  assert.equal(labels.length, 153);
+  assert.deepEqual(
+    requests.map(r => r.path),
+    [
+      '/repos/owner/backlog/labels?per_page=100&page=1',
+      '/repos/owner/backlog/labels?per_page=100&page=2',
+    ],
+  );
+  const [made] = await E(executor).run({
+    summary: 's',
+    steps: [{ op: 'createIssue', title: 't', labels: ['area-149'] }],
+  });
+  assert.deepEqual(made.labels, ['area-149']);
 });
 
 test('an executor has labels, list, and run, and nothing that shows its WebApps or token', async () => {
